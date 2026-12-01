@@ -37,6 +37,14 @@ body.seq .no-seq{display:none!important}
 .rvtools button,.rvtools a{height:34px;border:1px solid rgba(255,255,255,.5);background:rgba(21,23,26,.78);color:#fff;border-radius:8px;font:700 15px/1 system-ui,sans-serif;display:grid;place-items:center;text-decoration:none;cursor:pointer;padding:0}
 .rvtools .big{grid-column:1 / -1;font-size:13px;padding:0 6px}
 .rvtools #zoomBtn{background:#e0262b;border-color:#e0262b}
+.rvtools .w3{grid-column:span 3;font-size:12px;padding:0 4px;white-space:nowrap}
+.rvtools #rvClickBtn[aria-pressed="true"]{background:#1d6fe0;border-color:#1d6fe0}
+/* 누르면 확대: 로드뷰 위에 투명한 판을 깔아 누른 자리를 받음 (끄면 카카오 로드뷰가 직접 받음: 화살표로 이동) */
+#rvClick{position:absolute;inset:0;z-index:2;cursor:zoom-in;touch-action:none;-webkit-user-select:none;user-select:none}
+#rvClick.drag{cursor:grabbing}
+#rvClick[hidden]{display:none}
+#rvRing{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px solid #ffd43b;border-radius:50%;box-shadow:0 0 0 2px rgba(0,0,0,.55);pointer-events:none;z-index:3;opacity:0;transition:opacity .5s}
+#rvRing.on{opacity:1;transition:none}
 body.all .rvtools{display:none}
 .legend{position:absolute;left:8px;bottom:8px;z-index:4;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12px;display:flex;gap:8px;flex-wrap:wrap;max-width:calc(100% - 16px);box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px;vertical-align:-1px}
@@ -78,15 +86,16 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 4</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 5</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
 </header>
 <main>
-  <div id="rvWrap"><div id="rv" aria-label="로드뷰"></div><div class="msg" id="rvMsg">로드뷰 준비 중…</div>
+  <div id="rvWrap"><div id="rv" aria-label="로드뷰"></div><div id="rvClick" hidden aria-label="로드뷰에서 누른 자리를 확대"></div><div id="rvRing" aria-hidden="true"></div><div class="msg" id="rvMsg">로드뷰 준비 중…</div>
     <div class="rvtools" role="group" aria-label="로드뷰 보기 조정">
       <button type="button" id="zoomBtn" class="big" title="전봇대에 가장 가까운 사진으로 가서 정면으로 돌리고 확대">🔍 번호찰 확대</button>
+      <button type="button" id="rvClickBtn" class="w3" aria-pressed="true" title="켜면: 로드뷰에서 전봇대를 누르면 그 자리를 가운데로 돌려 크게 확대. 끄면: 누르면 길을 따라 이동">🖱 누르면 확대</button><button type="button" id="rvBackBtn" aria-label="확대하기 전 보기로 되돌리기" title="확대하기 전 보기로 되돌리기">↩</button>
       <button type="button" data-v="zoom,1" aria-label="더 확대">＋</button><button type="button" data-v="zoom,-1" aria-label="덜 확대">－</button>
       <button type="button" data-v="tilt,-5" aria-label="위로 보기">▲</button><button type="button" data-v="tilt,5" aria-label="아래로 보기">▼</button>
       <button type="button" data-v="pan,-8" aria-label="왼쪽으로 돌리기">◀</button><button type="button" data-v="pan,8" aria-label="오른쪽으로 돌리기">▶</button>
@@ -299,7 +308,7 @@ function askKey(why){
 }
 $('keySave').addEventListener('click', () => { const k = $('keyIn').value.trim(); if (!k) return; ls.set('jjrv.key', k); location.reload(); });
 
-let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null;
+let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null, rvClickOn = true, rvBackVp = null;
 setMode(MODE, true);
 if (!P.length) { $('rvMsg').textContent = $('mapMsg').textContent = '전봇대 목록이 없습니다. 전주번호찰 앱의 “🗺 카카오 지도” 버튼으로 열어 주세요.'; $('sel').textContent = '앱에서 열어 주세요.'; }
 if (!KEY) { askKey('카카오 지도 JavaScript 키가 없습니다.'); return; }
@@ -369,6 +378,7 @@ function start(){
   $('fitBtn').addEventListener('click', () => fitAll());
   $('zoomBtn').addEventListener('click', zoomToPole);
   document.querySelectorAll('.rvtools [data-v]').forEach(b => b.addEventListener('click', () => { const [k, s] = b.dataset.v.split(','); nudge(k, +s); }));
+  initRvClick();
   $('okBtn').addEventListener('click', () => { const p = P[cur]; if (!p) return; if (p.lat === null) { toast('위치를 모르는 전봇대입니다. 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍어 주세요.'); return; } p.rv = !p.rv; persist(p); drawMarker(p); showSel(); if (p.rv) toast('확인 표시를 했습니다.'); });
   $('hereBtn').addEventListener('click', () => { const p = P[cur]; if (!p || !rvReady) return; const pos = rv.getPosition(); setPin(p, pos.getLat(), pos.getLng()); toast('핀을 로드뷰 카메라 자리로 옮겼습니다. 전봇대 쪽으로 조금 더 옮기려면 지도에서 핀을 끄세요.'); });
   $('resetBtn').addEventListener('click', () => {
@@ -475,6 +485,60 @@ function nudge(kind, step){
   if (kind === 'pan') v.pan = ((v.pan || 0) + step + 360) % 360;
   if (kind === 'tilt') v.tilt = Math.max(-60, Math.min(60, (v.tilt || 0) + step));
   rv.setViewpoint(v);
+}
+/* 🖱 누르면 확대: 로드뷰에서 누른 자리가 어느 방향인지 계산해, 그쪽을 가운데로 돌리고 가장 크게(3단계) 확대.
+   카카오 로드뷰의 세로 화각은 확대 단계마다 10°씩 달라짐(-3단계 90° … 0단계 60° … 3단계 30°) — 실제 로드뷰에서 재어 확인한 값.
+   로드뷰 위에 투명한 판(#rvClick)을 깔아 누름·끌기·휠을 직접 받음. 끄면 판을 치워 카카오 로드뷰 기본 동작(화살표로 이동)으로 돌아감 */
+const rvFocal = (h, zoom) => (h / 2) / Math.tan((60 - 10 * Math.max(-3, Math.min(3, zoom || 0))) / 2 * Math.PI / 180);
+function rvPointToView(dx, dy, h, v){
+  const k = Math.PI / 180, F = rvFocal(h, v.zoom), p = -(v.tilt || 0) * k;
+  const Y = -dy * Math.cos(p) + F * Math.sin(p), Z = dy * Math.sin(p) + F * Math.cos(p);
+  return {pan: (((v.pan || 0) + Math.atan2(dx, Z) / k) % 360 + 360) % 360, tilt: -Math.atan2(Y, Math.hypot(dx, Z)) / k};
+}
+function initRvClick(){
+  const pad = $('rvClick'), ring = $('rvRing'), k = 180 / Math.PI;
+  let st = null, ringT = 0, wheelAt = 0, told = false;
+  const setOn = (on, say) => {
+    rvClickOn = on; ls.set('jjrv.rvClick', on ? '1' : '0'); pad.hidden = !on;
+    const b = $('rvClickBtn'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '🖱 누르면 확대' : '🚶 누르면 이동';
+    if (say) toast(on ? '로드뷰에서 전봇대를 누르면 그 자리를 가운데로 돌려 크게 확대합니다. 끌면 방향이 돌아갑니다.' : '로드뷰를 누르면 길을 따라 이동합니다. 전봇대 가까이 간 뒤 다시 “누르면 확대”를 켜세요.');
+  };
+  setOn(ls.get('jjrv.rvClick') !== '0', false);
+  $('rvClickBtn').addEventListener('click', () => setOn(!rvClickOn, true));
+  $('rvBackBtn').addEventListener('click', () => {
+    if (!rv || !rvReady) return;
+    if (rvBackVp) { rv.setViewpoint(rvBackVp); rvBackVp = null; } else rv.setViewpoint({...rv.getViewpoint(), zoom: 0});
+  });
+  pad.addEventListener('pointerdown', e => {
+    if (!rv || !rvReady || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const v = rv.getViewpoint();
+    st = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, v: {pan: v.pan || 0, tilt: v.tilt || 0, zoom: Math.round(v.zoom || 0)}};
+    try { pad.setPointerCapture(e.pointerId); } catch(_){}
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.moved && Math.hypot(dx, dy) < 6) return;
+    st.moved = true; pad.classList.add('drag');
+    const F = rvFocal(pad.clientHeight || 300, st.v.zoom);
+    rv.setViewpoint({pan: ((st.v.pan - dx / F * k) % 360 + 360) % 360, tilt: Math.max(-85, Math.min(85, st.v.tilt - dy / F * k)), zoom: st.v.zoom});
+  });
+  const end = e => {
+    if (!st || e.pointerId !== st.id) return;
+    const s = st; st = null; pad.classList.remove('drag');
+    try { pad.releasePointerCapture(e.pointerId); } catch(_){}
+    if (s.moved || e.type === 'pointercancel') return;
+    const r = pad.getBoundingClientRect();
+    const t = rvPointToView(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), r.height, s.v);
+    if (s.v.zoom < 3 || !rvBackVp) rvBackVp = s.v;
+    rv.setViewpoint({pan: t.pan, tilt: Math.max(-85, Math.min(85, t.tilt)), zoom: 3});
+    ring.classList.add('on'); ring.style.left = '50%'; ring.style.top = '50%';
+    clearTimeout(ringT); ringT = setTimeout(() => ring.classList.remove('on'), 700);
+    if (!told) { told = true; toast('누른 자리를 가운데로 돌려 가장 크게 확대했습니다. 흐리면 “🚶 누르면 이동”으로 더 가까이 간 뒤 다시 누르세요. ↩ 로 되돌립니다.'); }
+  };
+  pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+  pad.addEventListener('wheel', e => { e.preventDefault(); const now = Date.now(); if (now - wheelAt < 160) return; wheelAt = now; nudge('zoom', e.deltaY < 0 ? 1 : -1); }, {passive: false});
+  pad.addEventListener('contextmenu', e => e.preventDefault());
 }
 function openRv(latlng, retry){
   ensureRv();
