@@ -87,7 +87,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 7</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 8</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -190,7 +190,15 @@ body.all .rvtools{display:none}
 (async () => {
 'use strict';
 const $ = id => document.getElementById(id);
-const ls = {get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch(e){} }};
+/* 이 기기 저장(localStorage)은 5MB쯤이 한도. 1만 장이 넘으면 찰 수 있어서, 차면 주소 위치 기억(다시 찾으면 되는 것)부터 줄이고 다시 저장 */
+let lsFull = null, lsWarned = false;
+const ls = {get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k, v){
+    try { localStorage.setItem(k, v); return true; } catch(e) {}
+    if (lsFull) { try { if (lsFull(k) === k) return true; localStorage.setItem(k, v); return true; } catch(e) {} }
+    if (!lsWarned) { lsWarned = true; setTimeout(() => toast('이 기기 저장 공간이 부족합니다. 확인한 것은 화면에 남아 있으니 “📤 앱으로 보내기”로 자주 보내 주세요.'), 0); }
+    return false;
+  }};
 let toastT = 0;
 const toast = t => { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { x.hidden = true; }, 2600); };
 const bytesB64 = b => { let bin = ''; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
@@ -238,20 +246,38 @@ async function clipLoad(){
   if (tok) history.replaceState(null, '', location.pathname + location.search + (hashKey ? '#k=' + encodeURIComponent(hashKey) : ''));
   return tok;
 }
+let LAST_PENDING = '';
+const keepLast = v => { try { localStorage.setItem('jjrv.last', v); } catch(e) { LAST_PENDING = v; } };
 try {
   const ct = !H.get('z') && !H.get('d') && H.get('c') === '1' ? await clipLoad() : null;
-  if (ct) { D = await decode(ct.kind, ct.raw); ls.set('jjrv.last', ct.kind + ':' + ct.raw); }
-  else if (H.get('z')) { D = await decode('z', H.get('z')); ls.set('jjrv.last', 'z:' + H.get('z')); }
-  else if (H.get('d')) { D = await decode('d', H.get('d')); ls.set('jjrv.last', 'd:' + H.get('d')); }
+  if (ct) { D = await decode(ct.kind, ct.raw); keepLast(ct.kind + ':' + ct.raw); }
+  else if (H.get('z')) { D = await decode('z', H.get('z')); keepLast('z:' + H.get('z')); }
+  else if (H.get('d')) { D = await decode('d', H.get('d')); keepLast('d:' + H.get('d')); }
   else { const last = ls.get('jjrv.last') || ''; const i = last.indexOf(':'); if (i > 0) D = await decode(last.slice(0, i), last.slice(i + 1)); }
 } catch(e) { D = null; }
 if (!D || !Array.isArray(D.p)) D = {v:1, job:'', t:'', focus:'', p:[]};
 const JOB = String(D.job || '');
 const CH_KEY = 'jjrv.ch.' + JOB;
 let CH = {}; try { CH = JSON.parse(ls.get(CH_KEY) || '{}') || {}; } catch(e) { CH = {}; }
-const saveCh = () => ls.set(CH_KEY, JSON.stringify(CH));
+/* 확인할 때마다 전체를 다시 쓰면 1만 장에서 느려지므로 잠깐 모았다가 한 번에 저장. 창을 닫거나 숨길 때는 바로 저장 */
+let chSaveT = 0;
+const saveChNow = () => { clearTimeout(chSaveT); chSaveT = 0; ls.set(CH_KEY, JSON.stringify(CH)); };
+const saveCh = () => { if (!chSaveT) chSaveT = setTimeout(saveChNow, 600); };
 let GEO = {}; try { GEO = JSON.parse(ls.get('jjrv.geo') || '{}') || {}; } catch(e) { GEO = {}; }
-let geoSaveT = 0; const saveGeo = () => { clearTimeout(geoSaveT); geoSaveT = setTimeout(() => ls.set('jjrv.geo', JSON.stringify(GEO)), 800); };
+let geoSaveT = 0; const saveGeoNow = () => { clearTimeout(geoSaveT); geoSaveT = 0; ls.set('jjrv.geo', JSON.stringify(GEO)); };
+const saveGeo = () => { if (!geoSaveT) geoSaveT = setTimeout(saveGeoNow, 1500); };
+const flushAll = () => { if (chSaveT) saveChNow(); if (geoSaveT) saveGeoNow(); };
+addEventListener('pagehide', flushAll);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });
+/* 저장 공간이 찼을 때: 다른 작업에서 찾아 둔 주소 위치를 지우고(이 작업 것만 남김) 다시 저장 */
+lsFull = key => {
+  const mine = new Set(D.p.map(a => String((a && a[3]) || '')));
+  for (const a of Object.keys(GEO)) if (!mine.has(a)) delete GEO[a];
+  try { localStorage.setItem('jjrv.geo', JSON.stringify(GEO)); } catch(e) { try { localStorage.removeItem('jjrv.geo'); } catch(_) {} }
+  return key === 'jjrv.geo' ? key : '';
+};
+/* 처음에 목록 저장(jjrv.last)이 공간 부족으로 안 됐으면 공간을 비운 뒤 한 번 더 */
+if (LAST_PENDING) ls.set('jjrv.last', LAST_PENDING);
 const P = D.p.filter(a => Array.isArray(a) && a[0]).map(a => {
   const p = {id: String(a[0]), name: String(a[1] || ''), code: String(a[2] || ''), addr: String(a[3] || ''), lat0: num(a[4]), lng0: num(a[5]), rv0: !!a[6], att: !!a[7], w: Number.isInteger(a[8]) ? a[8] : -1,
     by0: a[9] === 'a' ? 'a' : a[6] ? 'm' : '', pd0: [20, 40, 80, -1].includes(a[10]) ? a[10] : null};
@@ -268,6 +294,9 @@ const P = D.p.filter(a => Array.isArray(a) && a[0]).map(a => {
   else { p.lat = null; p.lng = null; p.src = p.addr ? 'wait' : 'none'; }
   return p;
 });
+/* 같은 주소 전봇대 묶음 (위치를 찾으면 같은 주소 전부에 한 번에 넣음 · 1만 장에서도 빠르게) */
+const ADDR = new Map(); for (const p of P) if (p.addr) { const a = ADDR.get(p.addr); if (a) a.push(p); else ADDR.set(p.addr, [p]); }
+const IDX = new Map(P.map((p, i) => [p, i])), BYID = new Map(P.map(p => [p.id, p]));
 let cur = Math.max(0, P.findIndex(p => p.id === D.focus));
 let MODE = D.mode === 'all' || (!D.focus && P.length > 1) ? 'all' : 'rv';
 $('ttl').textContent = (D.t ? D.t + ' · ' : '') + '전주번호찰 지도';
@@ -292,7 +321,10 @@ function persist(p){
   if (p.src === 'moved') { c.lat = p.lat; c.lng = p.lng; } else { delete c.lat; delete c.lng; }
   saveCh(); updCount();
 }
-function updCount(){
+/* 1만 장에서 확인할 때마다 세면 느려서, 잠깐(0.25초) 모았다가 한 번 셈 */
+let cntT = 0;
+function updCount(){ if (!cntT) cntT = setTimeout(() => { cntT = 0; updCountNow(); }, 250); }
+function updCountNow(){
   /* 확인 수량을 기별 리스트 전체 장수와 견줘 “확인 ○장 / ○장”으로 (리스트 전체 장수는 앱이 넘겨줌. 지도에는 주소·좌표 있는 것만 올라옴) */
   const n = P.filter(p => p.rv).length, na = P.filter(p => p.rv && p.by === 'a').length, ch = P.filter(changed).length, total = Number.isInteger(D.total) && D.total >= P.length ? D.total : P.length;
   $('cnt').textContent = `확인 ${n}장 / ${total}장${na ? ` (수동 ${n - na} · 자동 ${na})` : ''}`;
@@ -476,7 +508,7 @@ function applyFilter(fit){
 }
 function makeMarker(p){
   const m = new kakao.maps.Marker({position: new kakao.maps.LatLng(p.lat, p.lng), title: p.name || p.code, image: imgFor(p, P[cur] === p)});
-  kakao.maps.event.addListener(m, 'click', () => select(P.indexOf(p), false));
+  kakao.maps.event.addListener(m, 'click', () => select(IDX.get(p), false));
   kakao.maps.event.addListener(m, 'dragend', () => { const q = m.getPosition(); setPin(p, q.getLat(), q.getLng()); toast('핀을 옮겼습니다.'); });
   markers.set(p.id, m);
   return m;
@@ -488,9 +520,12 @@ function drawMarker(p){
   let m = markers.get(p.id);
   if (p.lat === null) { if (m) { clusterer.removeMarker(m); markers.delete(p.id); } return; }
   const sel = P[cur] === p;
-  if (!m) { m = makeMarker(p); if (MODE !== 'all' || fltFn()(p)) clusterer.addMarker(m); }
+  /* 주소를 찾을 때마다 묶음을 다시 그리면 1만 장에서 느려서, 넣기만 하고 그리기는 잠깐 모았다가 한 번 */
+  if (!m) { m = makeMarker(p); if (MODE !== 'all' || fltFn()(p)) { clusterer.addMarker(m, true); redrawSoon(); } }
   m.setPosition(new kakao.maps.LatLng(p.lat, p.lng)); m.setImage(imgFor(p, sel)); m.setDraggable(sel); m.setZIndex(sel ? 10 : 1);
 }
+let redrawT = 0;
+function redrawSoon(){ if (!redrawT) redrawT = setTimeout(() => { redrawT = 0; if (clusterer) clusterer.redraw(); }, 700); }
 function placeRvMarker(){
   const p = P[cur]; if (!rv || !rvReady || !p || p.lat === null) { if (rvMarker) rvMarker.setMap(null); if (rvLabel) rvLabel.setMap(null); return; }
   const pos = new kakao.maps.LatLng(p.lat, p.lng);
@@ -667,8 +702,8 @@ function seqShow(){
   if (!SEQ) return;
   seqDisarm();
   for (let k = SEQ.pos + 1; k < SEQ.ids.length; k++) {
-    const p = P.find(q => q.id === SEQ.ids[k]);
-    if (p && seqPending(p)) { SEQ.pos = k; select(P.indexOf(p), true, true); seqArm(); return; }
+    const p = BYID.get(SEQ.ids[k]);
+    if (p && seqPending(p)) { SEQ.pos = k; select(IDX.get(p), true, true); seqArm(); return; }
   }
   seqEnd(true);
 }
@@ -697,7 +732,7 @@ function seqPause(on){
 }
 function seqDraw(){
   if (!SEQ) return;
-  const list = SEQ.ids.map(id => P.find(q => q.id === id)).filter(Boolean);
+  const list = SEQ.ids.map(id => BYID.get(id)).filter(Boolean);
   const done = list.filter(p => p.rv).length, auto = list.filter(p => p.rv && p.by === 'a').length, skip = list.filter(p => p.skip && !p.rv).length, left = list.length - done - skip;
   const head = SEQ.auto ? (SEQ.paused ? '⏩ 자동 넘기기 · ⏸ 멈춤' : `⏩ 자동 넘기기 · ${SEQ.left}초 뒤 다음${SEQ.wait ? ' (로드뷰 기다리는 중)' : ''}`) : '▶ 수동 확인';
   $('seqProg').textContent = `${head} · ${SEQ.label} ${list.length}개 중 ${SEQ.pos + 1}번째 · 확인 ${done}${auto ? ` (자동 ${auto})` : ''} · 건너뜀 ${skip} · 남은 것 ${Math.max(0, left)}`;
@@ -708,7 +743,7 @@ function seqDraw(){
 function seqEnd(finished){
   if (!SEQ) return;
   seqDisarm();
-  const list = SEQ.ids.map(id => P.find(q => q.id === id)).filter(Boolean);
+  const list = SEQ.ids.map(id => BYID.get(id)).filter(Boolean);
   const done = list.filter(p => p.rv).length, auto = list.filter(p => p.rv && p.by === 'a').length, skip = list.filter(p => p.skip && !p.rv).length;
   SEQ = null; document.body.className = MODE; $('autoRow').hidden = true; showSel(); updSum();
   const sum = `확인 ${done}개${auto ? ` (수동 ${done - auto} · 자동 통과 ${auto})` : ''} · 건너뜀 ${skip}개`;
@@ -782,8 +817,9 @@ function geocode(p, done){
   if (p.busy) return; p.busy = true;
   const fin = (lat, lng) => {
     p.busy = false;
-    if (lat !== null && inKorea(lat, lng)) { GEO[p.addr] = [lat, lng]; saveGeo(); for (const q of P) if (q.addr === p.addr && (q.src === 'wait' || q.src === 'miss')) { q.lat = lat; q.lng = lng; q.src = 'addr'; drawMarker(q); } }
-    else { GEO[p.addr] = 0; saveGeo(); for (const q of P) if (q.addr === p.addr && q.src === 'wait') q.src = 'miss'; }
+    const same = ADDR.get(p.addr) || [p];
+    if (lat !== null && inKorea(lat, lng)) { GEO[p.addr] = [lat, lng]; saveGeo(); for (const q of same) if (q.src === 'wait' || q.src === 'miss') { q.lat = lat; q.lng = lng; q.src = 'addr'; drawMarker(q); } }
+    else { GEO[p.addr] = 0; saveGeo(); for (const q of same) if (q.src === 'wait') q.src = 'miss'; }
     drawMarker(p); done && done();
   };
   geocoder.addressSearch(p.addr, (res, status) => {
@@ -791,11 +827,13 @@ function geocode(p, done){
     places.keywordSearch(p.addr, (r2, s2) => { if (s2 === kakao.maps.services.Status.OK && r2 && r2[0]) fin(Number(r2[0].y), Number(r2[0].x)); else fin(null, null); });
   });
 }
-/* 주소만 있는 전봇대를 모두 위치로 찾기: 같은 주소는 한 번만, 4개씩 동시에 */
+/* 주소만 있는 전봇대를 모두 위치로 찾기: 같은 주소는 한 번만, 4개씩 동시에.
+   전체 핀 다시 올리기는 1만 장이면 무거워서 전체의 5%(최소 50개)마다 한 번 */
 function geoAll(){
   const seen = new Set(), todo = P.filter(p => p.src === 'wait' && !seen.has(p.addr) && seen.add(p.addr));
   if (!todo.length) return;
   const bar = $('geoBar'), fill = bar.firstElementChild; bar.hidden = false;
+  const every = Math.max(50, Math.ceil(todo.length / 20));
   let i = 0, done = 0, lastFit = 0;
   const step = () => {
     const p = todo[i++]; if (!p) return;
@@ -803,7 +841,7 @@ function geoAll(){
     geocode(p, () => {
       done++; fill.style.width = (done / todo.length * 100).toFixed(1) + '%';
       if (P[cur] === p && MODE === 'rv') select(cur, true);
-      if (done - lastFit >= 50 || done === todo.length) { lastFit = done; updSum(); if (MODE === 'all') applyFilter(done === todo.length || done <= 50); }
+      if (done - lastFit >= every || done === todo.length) { lastFit = done; updSum(); if (MODE === 'all') applyFilter(done === todo.length || done <= 50); }
       if (done === todo.length) { bar.hidden = true; updSum(); if (MODE === 'all') showSel(); }
       setTimeout(step, 60);
     });
