@@ -43,6 +43,7 @@ body.seq .no-seq{display:none!important}
 #rvClick{position:absolute;inset:0;z-index:2;cursor:zoom-in;touch-action:none;-webkit-user-select:none;user-select:none}
 #rvClick.drag{cursor:grabbing}
 #rvClick[hidden]{display:none}
+#autoRow[hidden]{display:none!important}
 #rvRing{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px solid #ffd43b;border-radius:50%;box-shadow:0 0 0 2px rgba(0,0,0,.55);pointer-events:none;z-index:3;opacity:0;transition:opacity .5s}
 #rvRing.on{opacity:1;transition:none}
 body.all .rvtools{display:none}
@@ -86,7 +87,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 5</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 6</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -137,8 +138,17 @@ body.all .rvtools{display:none}
   <div class="row only-all no-seq">
     <button class="btn" type="button" id="goRvBtn">🛣 이 전봇대 로드뷰로 보기</button>
   </div>
-  <div class="row no-seq">
-    <button class="btn primary" type="button" id="seqStartBtn">▶ 연속 확인 시작</button>
+  <div class="row only-all no-seq">
+    <button class="btn" type="button" id="preBtn" title="사람 손 없이: 주소 위치 찾기 + 근처 20·40·80m 안에 로드뷰 사진이 있는지 검사. 확인 표시는 하지 않음">🔎 자동 사전 점검 (로드뷰 있는지)</button>
+  </div>
+  <div class="row no-seq" style="align-items:center">
+    <button class="btn primary" type="button" id="seqStartBtn" title="한 장씩 보고 직접 ✓ 맞음 · 건너뛰기를 누름">▶ 수동 확인 시작</button>
+    <button class="btn" type="button" id="autoStartBtn" title="정한 시간마다 저절로 다음 전봇대로. 이상한 것만 S(건너뛰기)">⏩ 자동 넘기기 시작</button>
+    <select id="autoSec" aria-label="자동 넘기기 간격" style="flex:0 0 auto;width:auto;border:1px solid var(--line);border-radius:9px;padding:9px 8px;background:var(--surface-2);color:var(--fg)">
+      <option value="3">3초</option><option value="4" selected>4초</option><option value="6">6초</option><option value="8">8초</option></select>
+  </div>
+  <div class="row only-seq" id="autoRow" hidden>
+    <button class="btn" type="button" id="seqPauseBtn">⏸ 일시정지 <small>스페이스</small></button>
   </div>
   <div class="seqbtns only-seq">
     <button class="btn ok" type="button" id="seqOk">✓ 맞음<small>Enter</small></button>
@@ -211,9 +221,13 @@ const saveCh = () => ls.set(CH_KEY, JSON.stringify(CH));
 let GEO = {}; try { GEO = JSON.parse(ls.get('jjrv.geo') || '{}') || {}; } catch(e) { GEO = {}; }
 let geoSaveT = 0; const saveGeo = () => { clearTimeout(geoSaveT); geoSaveT = setTimeout(() => ls.set('jjrv.geo', JSON.stringify(GEO)), 800); };
 const P = D.p.filter(a => Array.isArray(a) && a[0]).map(a => {
-  const p = {id: String(a[0]), name: String(a[1] || ''), code: String(a[2] || ''), addr: String(a[3] || ''), lat0: num(a[4]), lng0: num(a[5]), rv0: !!a[6], att: !!a[7], w: Number.isInteger(a[8]) ? a[8] : -1};
+  const p = {id: String(a[0]), name: String(a[1] || ''), code: String(a[2] || ''), addr: String(a[3] || ''), lat0: num(a[4]), lng0: num(a[5]), rv0: !!a[6], att: !!a[7], w: Number.isInteger(a[8]) ? a[8] : -1,
+    by0: a[9] === 'a' ? 'a' : a[6] ? 'm' : '', pd0: [20, 40, 80, -1].includes(a[10]) ? a[10] : null};
   const c = CH[p.id] || {};
   p.rv = typeof c.rv === 'boolean' ? c.rv : p.rv0;
+  /* by: 확인한 방식 m = 사람이 직접(수동) · a = 자동 넘기기로 통과 / pd: 가장 가까운 로드뷰 사진 20·40·80m 안, -1 = 80m 안에 없음 */
+  p.by = p.rv ? (c.by === 'a' || c.by === 'm' ? c.by : p.by0 || 'm') : '';
+  p.pd = [20, 40, 80, -1].includes(c.pd) ? c.pd : p.pd0;
   p.skip = !!c.skip;
   if (num(c.lat) !== null && num(c.lng) !== null) { p.lat = c.lat; p.lng = c.lng; p.src = 'moved'; }
   else if (p.lat0 !== null && p.lng0 !== null) { p.lat = p.lat0; p.lng = p.lng0; p.src = 'saved'; }
@@ -227,25 +241,30 @@ let MODE = D.mode === 'all' || (!D.focus && P.length > 1) ? 'all' : 'rv';
 $('ttl').textContent = (D.t ? D.t + ' · ' : '') + '전주번호찰 지도';
 document.title = $('ttl').textContent;
 
-const changed = p => p.rv !== p.rv0 || p.src === 'moved' || (p.lat0 === null && p.lat !== null && p.rv);
+const changed = p => p.rv !== p.rv0 || (p.rv && p.by !== p.by0) || (p.pd !== null && p.pd !== p.pd0) || p.src === 'moved' || (p.lat0 === null && p.lat !== null && p.rv);
 const geoOnly = p => p.src === 'addr' && p.lat0 === null && !changed(p);
 function exportCode(incGeo){
   const list = P.filter(p => changed(p) || (incGeo && geoOnly(p))).map(p => {
     const pos = (p.src === 'moved' || p.lat0 === null) && p.lat !== null;
-    return [p.id, pos ? +p.lat.toFixed(7) : null, pos ? +p.lng.toFixed(7) : null, p.rv ? 1 : 0];
+    return [p.id, pos ? +p.lat.toFixed(7) : null, pos ? +p.lng.toFixed(7) : null, p.rv ? 1 : 0, p.rv ? p.by || 'm' : '', p.pd];
   });
-  return {n: list.length, code: 'JJRV1.' + b64e(JSON.stringify({v:1, job: JOB, at: Date.now(), p: list}))};
+  return {n: list.length, code: 'JJRV1.' + b64e(JSON.stringify({v:2, job: JOB, at: Date.now(), p: list}))};
 }
 function persist(p){
   const c = CH[p.id] = CH[p.id] || {};
   c.rv = p.rv;
+  if (!p.rv) p.by = '';
+  if (p.by) c.by = p.by; else delete c.by;
+  if (p.pd !== null && p.pd !== undefined) c.pd = p.pd;
   if (p.skip && !p.rv) c.skip = true; else { delete c.skip; p.skip = false; }
   if (p.src === 'moved') { c.lat = p.lat; c.lng = p.lng; } else { delete c.lat; delete c.lng; }
   saveCh(); updCount();
 }
 function updCount(){
-  const n = P.filter(p => p.rv).length, ch = P.filter(changed).length;
-  $('cnt').textContent = `확인 ${n} / ${P.length}`;
+  /* 확인 수량을 기별 리스트 전체 장수와 견줘 “확인 ○장 / ○장”으로 (리스트 전체 장수는 앱이 넘겨줌. 지도에는 주소·좌표 있는 것만 올라옴) */
+  const n = P.filter(p => p.rv).length, na = P.filter(p => p.rv && p.by === 'a').length, ch = P.filter(changed).length, total = Number.isInteger(D.total) && D.total >= P.length ? D.total : P.length;
+  $('cnt').textContent = `확인 ${n}장 / ${total}장${na ? ` (수동 ${n - na} · 자동 ${na})` : ''}`;
+  $('cnt').title = `기별 리스트 ${total}장 가운데 로드뷰로 확인한 전봇대 ${n}장${total !== P.length ? ` · 지도에 올라온 것 ${P.length}장 (주소·좌표 없는 ${total - P.length}장은 빠짐)` : ''}`;
   $('sendBtn').textContent = ch ? `📤 앱으로 보내기 (${ch})` : '📤 앱으로 보내기';
   updSum();
 }
@@ -257,7 +276,8 @@ const crewName = i => { const w = CREW.find(x => x.i === i); return w ? w.n : '�
 let COLOR = CREW.length ? 'crew' : 'status';
 
 /* ---- 전체 지도: 요약 · 보기 고르기 ---- */
-const FILTERS = [['all', '전체', () => true], ['natt', '미부착', p => !p.att], ['att', '부착완료', p => p.att], ['rv', '로드뷰 확인', p => p.rv], ['norv', '미확인', p => !p.rv], ['skip', '건너뜀', p => p.skip], ['miss', '위치 못 찾음', p => p.lat === null],
+const FILTERS = [['all', '전체', () => true], ['natt', '미부착', p => !p.att], ['att', '부착완료', p => p.att], ['rv', '로드뷰 확인', p => p.rv], ['rvm', '✓ 수동 확인', p => p.rv && p.by !== 'a'], ['rva', '◐ 자동 통과', p => p.rv && p.by === 'a'], ['norv', '미확인', p => !p.rv], ['skip', '건너뜀', p => p.skip], ['miss', '위치 못 찾음', p => p.lat === null],
+  ['pnear', '로드뷰 20m 안', p => p.pd === 20], ['pfar', '로드뷰 40~80m', p => p.pd === 40 || p.pd === 80], ['pnone', '로드뷰 없음', p => p.pd === -1],
   ...CREW.map(w => ['w' + w.i, '👷 ' + w.n, p => p.w === w.i]), ...(CREW.length && P.some(p => p.w === -1) ? [['w-1', '👷 미지정', p => p.w === -1]] : [])];
 let FLT = 'all';
 const fltFn = () => (FILTERS.find(f => f[0] === FLT) || FILTERS[0])[2];
@@ -285,7 +305,8 @@ function fillSend(){
   const inc = $('incGeo').checked, e = exportCode(inc), g = P.filter(geoOnly).length;
   $('incGeoRow').hidden = !g;
   $('incGeoTxt').textContent = `주소로 찾은 위치(대략)도 좌표로 보내기 (${g}개). 켜면 앱의 지도·길찾기가 이 위치로 바로 열립니다. 실제 전봇대 자리와 수십 m 다를 수 있습니다.`;
-  $('sendSum').textContent = e.n ? `전봇대 ${e.n}개 (핀 위치·확인 표시${inc && g ? '·찾은 위치' : ''})를 앱으로 보냅니다.` : '아직 바뀐 것이 없습니다. 전봇대를 확인하거나 핀을 옮긴 뒤 보내세요.';
+  const nm = P.filter(p => p.rv && p.by !== 'a').length, na = P.filter(p => p.rv && p.by === 'a').length, nn = P.filter(p => p.pd === -1).length;
+  $('sendSum').textContent = e.n ? `전봇대 ${e.n}개 (핀 위치·확인 표시${inc && g ? '·찾은 위치' : ''})를 앱으로 보냅니다. 지금까지 수동 확인 ${nm} · 자동 통과 ${na}${nn ? ` · 로드뷰 없음 ${nn}` : ''}. 앱에서도 수동·자동이 따로 표시됩니다.` : '아직 바뀐 것이 없습니다. 전봇대를 확인하거나 핀을 옮긴 뒤 보내세요.';
   $('sendTxt').value = e.n ? e.code : '';
   $('copyBtn').disabled = !e.n;
 }
@@ -325,11 +346,11 @@ setTimeout(() => { if (!loaded) askKey('카카오 지도가 열리지 않습니�
 const markers = new Map();
 const pinSrc = fill => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="26" height="36" viewBox="0 0 26 36"><path d="M13 35C13 35 2 21 2 13a11 11 0 0 1 22 0c0 8-11 22-11 22z" fill="${fill}" stroke="#fff" stroke-width="2"/><circle cx="13" cy="13" r="4.5" fill="#fff"/></svg>`);
 let IMG = null;
-const imgFor = (p, sel) => sel ? IMG.sel : COLOR === 'crew' ? (IMG.crew[p.w] || IMG.crewNone) : p.src === 'moved' ? IMG.moved : p.rv ? IMG.ok : p.att ? IMG.att : IMG.todo;
+const imgFor = (p, sel) => sel ? IMG.sel : COLOR === 'crew' ? (IMG.crew[p.w] || IMG.crewNone) : p.src === 'moved' ? IMG.moved : p.rv ? (p.by === 'a' ? IMG.auto : IMG.ok) : p.pd === -1 ? IMG.none : p.att ? IMG.att : IMG.todo;
 function drawLegend(){
   const L = $('legend'); L.replaceChildren();
   const items = COLOR === 'crew' ? [...CREW.map(w => [w.c, w.n]), ...(P.some(p => p.w === -1) ? [[CREW_NONE, '미지정']] : []), ['#e0262b', '고른 것']]
-    : [['#f08c00', '미부착'], ['#1d6fe0', '부착완료'], ['#178a3e', '로드뷰 확인'], ['#7b3fe4', '핀 옮김'], ['#e0262b', '고른 것']];
+    : [['#f08c00', '미부착'], ['#1d6fe0', '부착완료'], ['#178a3e', '수동 확인'], ['#8ce99a', '자동 통과'], ['#868e96', '로드뷰 없음'], ['#7b3fe4', '핀 옮김'], ['#e0262b', '고른 것']];
   for (const [c, t] of items) { const s = document.createElement('span'), i = document.createElement('i'); i.style.background = c; s.append(i, document.createTextNode(t)); L.append(s); }
   const b = $('mColor'); b.hidden = !CREW.length; b.textContent = COLOR === 'crew' ? '색: 작업자별' : '색: 상태별';
   b.setAttribute('aria-label', COLOR === 'crew' ? '핀 색을 상태별로 바꾸기' : '핀 색을 작업자별로 바꾸기');
@@ -353,7 +374,7 @@ $('modeBtn').addEventListener('click', () => setMode(MODE === 'all' ? 'rv' : 'al
 $('goRvBtn').addEventListener('click', () => setMode('rv'));
 
 function start(){
-  IMG = {todo: mk(pinSrc('#f08c00'), 22, 31), att: mk(pinSrc('#1d6fe0'), 22, 31), ok: mk(pinSrc('#178a3e'), 22, 31), moved: mk(pinSrc('#7b3fe4'), 22, 31), sel: mk(pinSrc('#e0262b'), 32, 44),
+  IMG = {todo: mk(pinSrc('#f08c00'), 22, 31), att: mk(pinSrc('#1d6fe0'), 22, 31), ok: mk(pinSrc('#178a3e'), 22, 31), moved: mk(pinSrc('#7b3fe4'), 22, 31), sel: mk(pinSrc('#e0262b'), 32, 44), auto: mk(pinSrc('#8ce99a'), 22, 31), none: mk(pinSrc('#868e96'), 22, 31),
     crew: {}, crewNone: mk(pinSrc(CREW_NONE), 22, 31)};
   for (const w of CREW) IMG.crew[w.i] = mk(pinSrc(w.c), 22, 31);
   function mk(src, w, h){ return new kakao.maps.MarkerImage(src, new kakao.maps.Size(w, h), {offset: new kakao.maps.Point(w / 2, h)}); }
@@ -470,7 +491,15 @@ function zoomToPole(){
   const pos = new kakao.maps.LatLng(p.lat, p.lng), radii = [20, 40, 80];
   let i = 0;
   const tryOne = () => rvc.getNearestPanoId(pos, radii[i], id => {
-    if (id === null || id === undefined) { if (++i < radii.length) return tryOne(); toast('전봇대 80m 안에 로드뷰 사진이 없습니다.'); return; }
+    if (P[cur] !== p) return;
+    if (id === null || id === undefined) {
+      if (++i < radii.length) return tryOne();
+      p.pd = -1; persist(p); drawMarker(p); showSel();
+      if (SEQ && SEQ.auto && !SEQ.paused) { toast('80m 안에 로드뷰 사진이 없어 건너뜁니다.'); seqDisarm(); p.skip = true; p.rv = false; persist(p); setTimeout(() => { if (SEQ && P[cur] === p) seqShow(); }, 900); }
+      else toast('전봇대 80m 안에 로드뷰 사진이 없습니다.');
+      return;
+    }
+    if (p.pd !== radii[i]) { p.pd = radii[i]; persist(p); }
     aimNext = true; zoomNext = true; $('rvMsg').hidden = true;
     const c = rvReady && rv.getPosition();
     if (rv.getPanoId && rv.getPanoId() === id && c) { aim(); return; }
@@ -558,7 +587,7 @@ function showSel(){
   const b = document.createElement('b'); b.textContent = (p.name || '(이름 없음)') + (p.code ? ' · ' + p.code : ''); el.append(b);
   if (p.addr) el.append(document.createElement('br'), document.createTextNode(p.addr));
   const st = document.createElement('span'); st.className = 'st ' + s[0]; st.textContent = s[1];
-  el.append(document.createElement('br'), st, document.createTextNode((p.att ? ' · 부착완료' : ' · 미부착') + (p.rv ? ' · ✓ 로드뷰 확인' : '') + (CREW.length ? ` · 👷 ${crewName(p.w)}` : '')));
+  el.append(document.createElement('br'), st, document.createTextNode((p.att ? ' · 부착완료' : ' · 미부착') + (p.rv ? (p.by === 'a' ? ' · ◐ 자동 통과' : ' · ✓ 수동 확인') : '') + (p.pd === -1 ? ' · 로드뷰 없음' : p.pd ? ` · 로드뷰 ${p.pd}m 안` : '') + (CREW.length ? ` · 👷 ${crewName(p.w)}` : '')));
   $('okBtn').textContent = p.rv ? '✓ 확인함 (누르면 해제)' : '✓ 전봇대 확인함';
   $('okBtn').classList.toggle('primary', !p.rv); $('okBtn').classList.toggle('ok', p.rv);
   $('resetBtn').disabled = p.src !== 'moved';
@@ -583,41 +612,75 @@ function select(i, pan, zoom){
   if (SEQ) seqDraw();
 }
 
-/* ---- 연속 확인: 지금 보기(전체·미부착·작업자 등)의 미확인 전봇대를 순서대로 하나씩 확대해 열고, 버튼 하나로 체크하고 다음으로 ---- */
-function seqPending(p){ return !p.rv && (SEQ.inclSkip || !p.skip); }
-function seqStart(){
+/* ---- 연속 확인: 지금 보기(전체·미부착·작업자 등)의 미확인 전봇대를 순서대로 하나씩 확대해 열고 다음으로.
+   수동 = 사람이 보고 ✓ 맞음 / 건너뛰기를 누름 (by 'm').
+   자동 넘기기 = 정한 초마다 저절로 다음으로. 아무것도 안 누르면 “◐ 자동 통과”(by 'a')로 따로 남김. 이상한 것만 S. 로드뷰 사진이 없으면 저절로 건너뜀 ---- */
+function seqPending(p){
+  if (SEQ.auto) return !p.rv && !p.skip && p.pd !== -1;
+  return (!p.rv || (FLT === 'rva' && p.by === 'a')) && (SEQ.inclSkip || !p.skip);
+}
+function seqStart(auto){
   const fn = fltFn(), ids = P.filter(fn).map(p => p.id);
   const inclSkip = FLT === 'skip';
-  const left = P.filter(p => fn(p) && !p.rv && (inclSkip || !p.skip)).length;
-  if (!left) { toast(ids.length ? '이 보기에는 확인할 전봇대가 남아 있지 않습니다.' : '이 보기에 전봇대가 없습니다.'); return; }
-  SEQ = {ids, inclSkip, pos: -1, label: (FILTERS.find(f => f[0] === FLT) || FILTERS[0])[1]};
+  SEQ = {ids, inclSkip, pos: -1, label: (FILTERS.find(f => f[0] === FLT) || FILTERS[0])[1], auto: auto ? Math.max(2, +$('autoSec').value || 4) : 0, paused: false, timer: 0, left: 0, wait: 0};
+  const left = P.filter(p => fn(p) && seqPending(p)).length;
+  if (!left) { SEQ = null; toast(ids.length ? '이 보기에는 확인할 전봇대가 남아 있지 않습니다.' : '이 보기에 전봇대가 없습니다.'); return; }
+  $('autoRow').hidden = !SEQ.auto; seqPauseLabel();
   clickMode = 'rv'; $('mClickPin').setAttribute('aria-pressed', 'false'); $('mClickRv').setAttribute('aria-pressed', 'true');
+  if (SEQ.auto) toast(`자동 넘기기: ${SEQ.auto}초마다 다음 전봇대로 넘어갑니다. 이상하면 S(건너뛰기), 멈추려면 스페이스. 로드뷰를 만지면 저절로 멈춥니다.`);
   if (MODE !== 'rv') setMode('rv'); else { document.body.className = 'rv seq'; seqShow(); }
 }
 /* 다음 미확인 전봇대로 (지금 자리 다음부터 목록 끝까지) */
 function seqShow(){
   if (!SEQ) return;
+  seqDisarm();
   for (let k = SEQ.pos + 1; k < SEQ.ids.length; k++) {
     const p = P.find(q => q.id === SEQ.ids[k]);
-    if (p && seqPending(p)) { SEQ.pos = k; select(P.indexOf(p), true, true); return; }
+    if (p && seqPending(p)) { SEQ.pos = k; select(P.indexOf(p), true, true); seqArm(); return; }
   }
   seqEnd(true);
+}
+/* 자동 넘기기 시계: 남은 초를 세다가 0이 되면 이 전봇대를 “자동 통과”로 남기고 다음으로.
+   로드뷰를 아직 못 찾았으면 2초씩 최대 3번 더 기다리고, 그래도 없으면 건너뜀 */
+function seqDisarm(){ if (SEQ && SEQ.timer) { clearInterval(SEQ.timer); SEQ.timer = 0; } }
+function seqArm(){
+  if (!SEQ || !SEQ.auto || SEQ.paused) return;
+  seqDisarm(); SEQ.left = SEQ.auto; SEQ.wait = 0; seqDraw();
+  SEQ.timer = setInterval(() => {
+    if (!SEQ) return;
+    if (--SEQ.left > 0) { seqDraw(); return; }
+    const p = P[cur];
+    if (p && p.lat !== null && p.pd === null && SEQ.wait < 3) { SEQ.wait++; SEQ.left = 2; seqDraw(); return; }
+    seqDisarm();
+    if (!p || p.lat === null || p.pd === -1 || p.pd === null) { if (p) { p.skip = true; p.rv = false; persist(p); drawMarker(p); } seqShow(); return; }
+    seqAct('auto');
+  }, 1000);
+}
+function seqPauseLabel(){ const b = $('seqPauseBtn'); if (b && SEQ) b.innerHTML = SEQ.paused ? '▶ 계속 <small>스페이스</small>' : '⏸ 일시정지 <small>스페이스</small>'; }
+function seqPause(on){
+  if (!SEQ || !SEQ.auto) return;
+  SEQ.paused = on === undefined ? !SEQ.paused : on;
+  if (SEQ.paused) seqDisarm(); else seqArm();
+  seqPauseLabel(); seqDraw();
 }
 function seqDraw(){
   if (!SEQ) return;
   const list = SEQ.ids.map(id => P.find(q => q.id === id)).filter(Boolean);
-  const done = list.filter(p => p.rv).length, skip = list.filter(p => p.skip && !p.rv).length, left = list.length - done - skip;
-  $('seqProg').textContent = `연속 확인 · ${SEQ.label} ${list.length}개 중 ${SEQ.pos + 1}번째 · 확인 ${done} · 건너뜀 ${skip} · 남은 것 ${Math.max(0, left)}`;
+  const done = list.filter(p => p.rv).length, auto = list.filter(p => p.rv && p.by === 'a').length, skip = list.filter(p => p.skip && !p.rv).length, left = list.length - done - skip;
+  const head = SEQ.auto ? (SEQ.paused ? '⏩ 자동 넘기기 · ⏸ 멈춤' : `⏩ 자동 넘기기 · ${SEQ.left}초 뒤 다음${SEQ.wait ? ' (로드뷰 기다리는 중)' : ''}`) : '▶ 수동 확인';
+  $('seqProg').textContent = `${head} · ${SEQ.label} ${list.length}개 중 ${SEQ.pos + 1}번째 · 확인 ${done}${auto ? ` (자동 ${auto})` : ''} · 건너뜀 ${skip} · 남은 것 ${Math.max(0, left)}`;
   $('seqBar').style.width = (list.length ? (done + skip) / list.length * 100 : 0).toFixed(1) + '%';
   const p = P[cur];
   $('seqOk').disabled = $('seqMove').disabled = !p || p.lat === null;
 }
 function seqEnd(finished){
   if (!SEQ) return;
+  seqDisarm();
   const list = SEQ.ids.map(id => P.find(q => q.id === id)).filter(Boolean);
-  const done = list.filter(p => p.rv).length, skip = list.filter(p => p.skip && !p.rv).length;
-  SEQ = null; document.body.className = MODE; showSel();
-  toast(finished ? `끝까지 봤습니다. 확인 ${done}개 · 건너뜀 ${skip}개. “📤 앱으로 보내기”로 저장하세요.` : `연속 확인을 멈췄습니다. 확인 ${done}개 · 건너뜀 ${skip}개.`);
+  const done = list.filter(p => p.rv).length, auto = list.filter(p => p.rv && p.by === 'a').length, skip = list.filter(p => p.skip && !p.rv).length;
+  SEQ = null; document.body.className = MODE; $('autoRow').hidden = true; showSel(); updSum();
+  const sum = `확인 ${done}개${auto ? ` (수동 ${done - auto} · 자동 통과 ${auto})` : ''} · 건너뜀 ${skip}개`;
+  toast(finished ? `끝까지 봤습니다. ${sum}. “📤 앱으로 보내기”로 저장하세요.` : `연속 확인을 멈췄습니다. ${sum}.`);
 }
 function seqAct(kind){
   if (!SEQ) return;
@@ -630,16 +693,53 @@ function seqAct(kind){
     const lat = c.getLat() + d * Math.cos(r) / 111320, lng = c.getLng() + d * Math.sin(r) / (111320 * Math.cos(c.getLat() * Math.PI / 180));
     p.lat = lat; p.lng = lng; p.src = 'moved';
   }
-  p.rv = true; p.skip = false; persist(p); drawMarker(p); seqShow();
+  p.rv = true; p.by = kind === 'auto' ? 'a' : 'm'; p.skip = false; persist(p); drawMarker(p); seqShow();
 }
 document.addEventListener('keydown', e => {
   if (!SEQ || !$('sendOv').hidden || !$('keyOv').hidden || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seqAct('ok'); }
+  if (e.key === ' ' && SEQ.auto) { e.preventDefault(); seqPause(); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seqAct('ok'); }
   else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); seqAct('move'); }
   else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowRight') { e.preventDefault(); seqAct('skip'); }
   else if (e.key === 'Escape') { e.preventDefault(); seqEnd(false); }
 });
-$('seqStartBtn').addEventListener('click', () => { if (!map) { toast('지도가 열린 뒤에 누르세요.'); return; } seqStart(); });
+$('seqStartBtn').addEventListener('click', () => { if (!map) { toast('지도가 열린 뒤에 누르세요.'); return; } seqStart(false); });
+$('autoStartBtn').addEventListener('click', () => { if (!map) { toast('지도가 열린 뒤에 누르세요.'); return; } seqStart(true); });
+$('seqPauseBtn').addEventListener('click', () => seqPause());
+/* 자동 넘기기 중에 사람이 로드뷰를 만지면(끌기·누르기) 저절로 멈춤: 자세히 보는 중이니까 */
+$('rvWrap').addEventListener('pointerdown', e => { if (SEQ && SEQ.auto && !SEQ.paused && !e.target.closest('.rvtools')) { seqPause(true); toast('직접 보는 중이라 자동 넘기기를 멈췄습니다. 스페이스나 “▶ 계속”으로 이어 갑니다.'); } }, true);
+/* ---- 자동 사전 점검: 사람 손 없이 주소 위치를 찾고, 근처 20·40·80m 안에 로드뷰 사진이 있는지 검사 (확인 표시는 하지 않음) ---- */
+let PRE = false;
+const geocodeP = p => new Promise(res => { if (p.src !== 'wait') return res(); geocode(p, res); setTimeout(res, 8000); });
+const nearestPano = (lat, lng, r) => new Promise(res => { let done = false; const t = setTimeout(() => { if (!done) { done = true; res(null); } }, 8000); rvc.getNearestPanoId(new kakao.maps.LatLng(lat, lng), r, id => { if (!done) { done = true; clearTimeout(t); res(id === null || id === undefined ? null : id); } }); });
+async function preRun(){
+  if (!map) { toast('지도가 열린 뒤에 누르세요.'); return; }
+  if (PRE) { PRE = false; return; }
+  const todo = P.filter(fltFn());
+  if (!todo.length) { toast('이 보기에 전봇대가 없습니다.'); return; }
+  PRE = true; $('preBtn').textContent = '■ 사전 점검 멈추기';
+  const bar = $('geoBar'), fill = bar.firstElementChild; bar.hidden = false;
+  let i = 0, done = 0;
+  const one = async () => {
+    while (PRE && i < todo.length) {
+      const p = todo[i++];
+      await geocodeP(p);
+      if (p.lat !== null) {
+        let pd = -1;
+        for (const r of [20, 40, 80]) { if (!PRE) break; if (await nearestPano(p.lat, p.lng, r) !== null) { pd = r; break; } }
+        if (PRE) { p.pd = pd; persist(p); }
+      }
+      done++; fill.style.width = (done / todo.length * 100).toFixed(1) + '%';
+      $('sum').textContent = `🔎 자동 사전 점검 중 · ${done} / ${todo.length}`;
+    }
+  };
+  await Promise.all([one(), one(), one()]);
+  const stopped = !PRE; PRE = false; bar.hidden = true; $('preBtn').textContent = '🔎 자동 사전 점검 (로드뷰 있는지)';
+  updSum(); if (MODE === 'all') applyFilter(false);
+  const n20 = todo.filter(p => p.pd === 20).length, nfar = todo.filter(p => p.pd === 40 || p.pd === 80).length, none = todo.filter(p => p.pd === -1).length, miss = todo.filter(p => p.lat === null).length;
+  toast(`${stopped ? '사전 점검을 멈췄습니다' : '사전 점검을 마쳤습니다'} · 로드뷰 20m 안 ${n20} · 40~80m ${nfar} · 없음 ${none}${miss ? ` · 위치 못 찾음 ${miss}` : ''}. 위 보기에서 골라 볼 수 있습니다.`);
+}
+$('preBtn').addEventListener('click', preRun);
 $('seqEndBtn').addEventListener('click', () => seqEnd(false));
 $('seqOk').addEventListener('click', () => seqAct('ok'));
 $('seqMove').addEventListener('click', () => seqAct('move'));
