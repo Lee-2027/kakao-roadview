@@ -87,7 +87,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 6</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 7</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -208,8 +208,40 @@ if (hashKey) ls.set('jjrv.key', hashKey);
 const KEY = hashKey || ls.get('jjrv.key') || '';
 const decode = async (kind, raw) => JSON.parse(kind === 'z' ? await inflate(raw) : b64d(raw));
 let D = null;
+/* 페이지 7: 전봇대가 많으면 앱(PC용 Claude)이 목록을 클립보드에 복사(JJMAP1.z.…)하고 짧은 주소(#k=…&c=1)로 이 페이지를 엶.
+   여기서 클립보드를 읽어 목록을 불러옴. 읽기 허락이 없으면 Ctrl+V 또는 버튼으로 불러옴 */
+const clipTok = t => { const m = String(t || '').match(/JJMAP1\.([zd])\.([A-Za-z0-9_-]+)/); return m ? {kind: m[1], raw: m[2]} : null; };
+async function clipLoad(){
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.55);padding:16px';
+  const card = document.createElement('div');
+  card.style.cssText = 'max-width:420px;width:100%;background:#fff;color:#111;border-radius:12px;padding:20px;display:grid;gap:12px;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.3)';
+  const h = document.createElement('strong'); h.style.fontSize = '17px'; h.textContent = '앱에서 복사한 전봇대 목록을 불러옵니다';
+  const msg = document.createElement('div'); msg.textContent = '브라우저가 “클립보드 읽기”를 물으면 허용을 누르세요. 안 되면 이 화면에서 Ctrl+V를 누르세요.';
+  const err = document.createElement('div'); err.style.cssText = 'color:#b42318;font-weight:600'; err.hidden = true;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = '📋 복사한 목록 불러오기';
+  btn.style.cssText = 'padding:12px;border-radius:8px;border:0;background:#1a73e8;color:#fff;font:600 16px system-ui,sans-serif;cursor:pointer';
+  const skip = document.createElement('button'); skip.type = 'button'; skip.textContent = '그냥 지난 목록 보기';
+  skip.style.cssText = 'padding:8px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#333;font:14px system-ui,sans-serif;cursor:pointer';
+  card.append(h, msg, err, btn, skip); box.append(card); document.body.append(box);
+  const tok = await new Promise(res => {
+    let done = false; const fin = v => { if (done) return; done = true; document.removeEventListener('paste', onPaste); res(v); };
+    const bad = () => { err.hidden = false; err.textContent = '복사한 글자가 전봇대 목록이 아닙니다. 앱에서 지도 버튼을 다시 누르세요.'; };
+    const onPaste = e => { const t = clipTok(e.clipboardData && e.clipboardData.getData('text')); if (t) fin(t); else bad(); };
+    document.addEventListener('paste', onPaste);
+    const read = async manual => { try { const t = clipTok(await navigator.clipboard.readText()); if (t) fin(t); else if (manual) bad(); } catch(e) { if (manual) { err.hidden = false; err.textContent = '클립보드를 읽지 못했습니다. Ctrl+V를 눌러 주세요.'; } } };
+    btn.onclick = () => read(true);
+    skip.onclick = () => fin(null);
+    read(false);
+  });
+  box.remove();
+  if (tok) history.replaceState(null, '', location.pathname + location.search + (hashKey ? '#k=' + encodeURIComponent(hashKey) : ''));
+  return tok;
+}
 try {
-  if (H.get('z')) { D = await decode('z', H.get('z')); ls.set('jjrv.last', 'z:' + H.get('z')); }
+  const ct = !H.get('z') && !H.get('d') && H.get('c') === '1' ? await clipLoad() : null;
+  if (ct) { D = await decode(ct.kind, ct.raw); ls.set('jjrv.last', ct.kind + ':' + ct.raw); }
+  else if (H.get('z')) { D = await decode('z', H.get('z')); ls.set('jjrv.last', 'z:' + H.get('z')); }
   else if (H.get('d')) { D = await decode('d', H.get('d')); ls.set('jjrv.last', 'd:' + H.get('d')); }
   else { const last = ls.get('jjrv.last') || ''; const i = last.indexOf(':'); if (i > 0) D = await decode(last.slice(0, i), last.slice(i + 1)); }
 } catch(e) { D = null; }
