@@ -32,6 +32,9 @@ body.seq .no-seq{display:none!important}
 .mtools{position:absolute;left:8px;top:8px;z-index:4;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 60px)}
 .mtools button{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:5px 9px;font-size:13px;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .mtools button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.mtools label{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:5px 9px;font-size:13px;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:pointer;user-select:none}
+.mtools label input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.mtools label:has(input:checked){border-color:var(--accent)}
 .rvtools{position:absolute;right:8px;bottom:8px;z-index:4;display:grid;grid-template-columns:repeat(4,38px);gap:4px}
 .rvtools #kmLink{grid-column:span 2}
 .rvtools button,.rvtools a{height:34px;border:1px solid rgba(255,255,255,.5);background:rgba(21,23,26,.78);color:#fff;border-radius:8px;font:700 15px/1 system-ui,sans-serif;display:grid;place-items:center;text-decoration:none;cursor:pointer;padding:0}
@@ -93,7 +96,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 11</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 12</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -113,6 +116,7 @@ body.all .rvtools{display:none}
     <div class="mtools">
       <button type="button" id="mClickRv" class="only-rv" aria-pressed="true" title="지도를 누르면 그 자리 로드뷰로 이동">👁 누르면 로드뷰</button>
       <button type="button" id="mClickPin" aria-pressed="false" title="지도를 누르면 고른 전봇대 핀을 그 자리로 옮김">📍 누르면 핀 옮김</button>
+      <label class="only-rv" title="체크: 로드뷰에서 이동하면 지도도 같이 따라 움직임. 해제: 지도는 그 자리에 고정"><input type="checkbox" id="mFollow"> 지도 따라가기</label>
       <button type="button" id="mSat" aria-pressed="false">위성</button>
       <button type="button" id="fitBtn" class="only-all">전체 맞춤</button>
       <button type="button" id="mColor" hidden>색: 작업자별</button>
@@ -484,6 +488,13 @@ function start(){
   initRvClick();
   $('okBtn').addEventListener('click', () => { const p = P[cur]; if (!p) return; if (p.lat === null) { toast('위치를 모르는 전봇대입니다. 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍어 주세요.'); return; } p.rv = !p.rv; persist(p); drawMarker(p); showSel(); if (p.rv) toast('확인 표시를 했습니다.'); });
   $('gpsBtn').addEventListener('click', pinToMyPos);
+  /* 지도 따라가기: 체크하면 로드뷰에서 이동할 때 지도가 같이 움직이고, 해제하면 지도는 고정 */
+  $('mFollow').checked = ls.get('jjrv.follow') !== '0';
+  $('mFollow').addEventListener('change', () => {
+    const on = $('mFollow').checked; ls.set('jjrv.follow', on ? '1' : '0');
+    if (on && rv && rvReady && rv.getPosition()) map.panTo(rv.getPosition());
+    toast(on ? '지도 따라가기: 로드뷰에서 이동하면 지도도 같이 움직입니다.' : '지도 고정: 로드뷰에서 이동해도 지도는 그대로 있습니다.');
+  });
   $('mClickPin').addEventListener('click', () => { if (clickMode === 'pin') toast('핀 옮기기: 지도에서 전봇대가 실제 있는 자리(길 위 등)를 누르면 빨간 핀이 그리로 옮겨지고, 원래 자리에서 점선 화살표로 표시됩니다. 빨간 핀을 손가락으로 끌어도 됩니다.'); });
   $('hereBtn').addEventListener('click', () => { const p = P[cur]; if (!p || !rvReady) return; const pos = rv.getPosition(); setPin(p, pos.getLat(), pos.getLng()); toast('핀을 로드뷰 카메라 자리로 옮겼습니다. 전봇대 쪽으로 조금 더 옮기려면 지도에서 핀을 끄세요.'); });
   $('resetBtn').addEventListener('click', () => {
@@ -505,7 +516,7 @@ function ensureRv(){
   const lEl = document.createElement('div'); lEl.className = 'lbl sel';
   rvLabel = new kakao.maps.CustomOverlay({content: lEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 3.2, xAnchor: 0.5});
   kakao.maps.event.addListener(rv, 'init', () => { rvReady = true; $('rvMsg').hidden = true; placeRvMarker(); aim(); });
-  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); if (aimNext) aim(); });
+  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); if ($('mFollow').checked) map.panTo(pos); if (aimNext) aim(); });
   kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; });
 }
 function fitAll(){
