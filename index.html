@@ -68,7 +68,10 @@ body.all .rvtools{display:none}
 .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 .lbl{background:#15171a;color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .lbl.sel{background:#e0262b}
-.mapLblWrap{padding-bottom:48px;pointer-events:none}
+/* 이름표 상자는 크기 0으로 두고 글자만 핀 위로 띄움: 상자가 핀을 덮으면 핀을 끌 수 없음 */
+.mapLblWrap{position:relative;width:0;height:0;pointer-events:none}
+.mapLblWrap>.lbl{position:absolute;left:0;bottom:48px;transform:translateX(-50%)}
+.mapLblWrap.drag>.lbl{opacity:.35}
 .mvFrom{width:12px;height:12px;border-radius:50%;border:2px dashed #e0262b;background:rgba(255,255,255,.7);pointer-events:none}
 .lbl.onmap{background:#fff;color:#15171a;border:2px solid #e0262b;font-size:13px;padding:3px 8px}
 .walker{width:30px;height:30px;border-radius:50%;background:rgba(29,111,224,.25);border:2px solid #1d6fe0;display:grid;place-items:center}
@@ -90,7 +93,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 10</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 11</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -525,8 +528,10 @@ function applyFilter(fit){
 }
 function makeMarker(p){
   const m = new kakao.maps.Marker({position: new kakao.maps.LatLng(p.lat, p.lng), title: p.name || p.code, image: imgFor(p, P[cur] === p)});
+  if (P[cur] === p) { m.setDraggable(true); m.setZIndex(10); }
   kakao.maps.event.addListener(m, 'click', () => select(IDX.get(p), false));
-  kakao.maps.event.addListener(m, 'dragend', () => { const q = m.getPosition(); setPin(p, q.getLat(), q.getLng()); toast('핀을 옮겼습니다.'); });
+  kakao.maps.event.addListener(m, 'dragstart', () => { if (mapLabel) mapLabel.getContent().classList.add('drag'); });
+  kakao.maps.event.addListener(m, 'dragend', () => { if (mapLabel) mapLabel.getContent().classList.remove('drag'); const q = m.getPosition(); setPin(p, q.getLat(), q.getLng()); toast('핀을 옮겼습니다. 다 하면 “📤 앱으로 보내기”로 저장하세요.'); });
   markers.set(p.id, m);
   return m;
 }
