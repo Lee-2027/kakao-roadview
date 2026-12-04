@@ -96,7 +96,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 12</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 13</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -116,7 +116,7 @@ body.all .rvtools{display:none}
     <div class="mtools">
       <button type="button" id="mClickRv" class="only-rv" aria-pressed="true" title="지도를 누르면 그 자리 로드뷰로 이동">👁 누르면 로드뷰</button>
       <button type="button" id="mClickPin" aria-pressed="false" title="지도를 누르면 고른 전봇대 핀을 그 자리로 옮김">📍 누르면 핀 옮김</button>
-      <label class="only-rv" title="체크: 로드뷰에서 이동하면 지도도 같이 따라 움직임. 해제: 지도는 그 자리에 고정"><input type="checkbox" id="mFollow"> 지도 따라가기</label>
+      <label class="only-rv" title="체크: 로드뷰가 움직이거나 돌면 지도도 같이 움직임. 해제: 지도는 그 자리에 고정"><input type="checkbox" id="mFollow"> 지도 따라가기</label>
       <button type="button" id="mSat" aria-pressed="false">위성</button>
       <button type="button" id="fitBtn" class="only-all">전체 맞춤</button>
       <button type="button" id="mColor" hidden>색: 작업자별</button>
@@ -446,6 +446,7 @@ function setMode(m, first){
     map.relayout();
     if (m === 'rv') { ensureRv(); rv.relayout(); if (SEQ) seqShow(); else select(cur, true); }
     else { applyFilter(false); }
+    drawViewSoon();
   }, 30);
 }
 $('modeBtn').addEventListener('click', () => setMode(MODE === 'all' ? 'rv' : 'all'));
@@ -492,9 +493,10 @@ function start(){
   $('mFollow').checked = ls.get('jjrv.follow') !== '0';
   $('mFollow').addEventListener('change', () => {
     const on = $('mFollow').checked; ls.set('jjrv.follow', on ? '1' : '0');
-    if (on && rv && rvReady && rv.getPosition()) map.panTo(rv.getPosition());
-    toast(on ? '지도 따라가기: 로드뷰에서 이동하면 지도도 같이 움직입니다.' : '지도 고정: 로드뷰에서 이동해도 지도는 그대로 있습니다.');
+    drawViewSoon();
+    toast(on ? '지도 따라가기: 로드뷰가 움직이거나 돌면 지도도 같이 움직입니다. 파란 부채꼴이 로드뷰가 보는 쪽입니다.' : '지도 고정: 로드뷰가 움직이거나 돌아도 지도는 그대로 있습니다. 파란 부채꼴만 돕니다.');
   });
+  kakao.maps.event.addListener(map, 'zoom_changed', drawViewSoon);
   $('mClickPin').addEventListener('click', () => { if (clickMode === 'pin') toast('핀 옮기기: 지도에서 전봇대가 실제 있는 자리(길 위 등)를 누르면 빨간 핀이 그리로 옮겨지고, 원래 자리에서 점선 화살표로 표시됩니다. 빨간 핀을 손가락으로 끌어도 됩니다.'); });
   $('hereBtn').addEventListener('click', () => { const p = P[cur]; if (!p || !rvReady) return; const pos = rv.getPosition(); setPin(p, pos.getLat(), pos.getLng()); toast('핀을 로드뷰 카메라 자리로 옮겼습니다. 전봇대 쪽으로 조금 더 옮기려면 지도에서 핀을 끄세요.'); });
   $('resetBtn').addEventListener('click', () => {
@@ -516,8 +518,41 @@ function ensureRv(){
   const lEl = document.createElement('div'); lEl.className = 'lbl sel';
   rvLabel = new kakao.maps.CustomOverlay({content: lEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 3.2, xAnchor: 0.5});
   kakao.maps.event.addListener(rv, 'init', () => { rvReady = true; $('rvMsg').hidden = true; placeRvMarker(); aim(); });
-  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); if ($('mFollow').checked) map.panTo(pos); if (aimNext) aim(); });
-  kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; });
+  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); drawViewSoon(); if (aimNext) aim(); });
+  kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; drawViewSoon(); });
+}
+/* 로드뷰가 보는 방향을 지도에 파란 부채꼴(시야)로 그림.
+   “지도 따라가기”를 켜면 로드뷰가 움직이거나 돌 때 지도도 같이 움직임: 카메라를 지도 가운데보다 조금 뒤에 두고, 보는 쪽이 지도 가운데에 오게 함.
+   (카카오 지도는 회전이 안 됨. 지도 상자를 CSS로 돌리면 누른 자리가 100m 넘게 어긋나는 것을 실제 SDK로 확인함) */
+let viewCone = null, viewRaf = 0;
+const drawViewSoon = () => { if (!viewRaf) viewRaf = requestAnimationFrame(drawView); };
+function rvHfov(v){
+  const el = $('rv'), asp = el.clientWidth / Math.max(1, el.clientHeight);
+  const vf = (60 - 10 * Math.max(-3, Math.min(3, Math.round(v.zoom || 0)))) * Math.PI / 180;
+  return 2 * Math.atan(Math.tan(vf / 2) * asp) * 180 / Math.PI;
+}
+function drawView(){
+  viewRaf = 0;
+  if (!map) return;
+  if (!viewCone) viewCone = new kakao.maps.Polygon({path: [new kakao.maps.LatLng(34.57, 126.6), new kakao.maps.LatLng(34.571, 126.6), new kakao.maps.LatLng(34.57, 126.601)], strokeWeight: 1, strokeColor: '#1d6fe0', strokeOpacity: 0.7, fillColor: '#1d6fe0', fillOpacity: 0.16, zIndex: 2});
+  const cam = MODE === 'rv' && rv && rvReady ? rv.getPosition() : null;
+  /* 로드뷰가 아직 자리를 못 잡았으면 좌표가 비어(NaN) 있음: 그대로 쓰면 지도가 깨지므로 건너뜀 */
+  if (!cam || !isFinite(cam.getLat()) || !isFinite(cam.getLng())) { viewCone.setMap(null); return; }
+  const v = rv.getViewpoint() || {}, k = Math.PI / 180, pan = (+v.pan || 0) * k;
+  const box = $('map'), r = Math.min(box.clientWidth, box.clientHeight) || 300;
+  let proj = map.getProjection();
+  if ($('mFollow').checked) {
+    const c0 = proj.containerPointFromCoords(cam), d = r * 0.22;
+    if (isFinite(c0.x) && isFinite(c0.y)) {
+      const nc = proj.coordsFromContainerPoint(new kakao.maps.Point(c0.x + Math.sin(pan) * d, c0.y - Math.cos(pan) * d));
+      if (isFinite(nc.getLat()) && isFinite(nc.getLng())) { map.setCenter(nc); proj = map.getProjection(); }
+    }
+  }
+  const c = proj.containerPointFromCoords(cam);
+  if (!isFinite(c.x) || !isFinite(c.y)) { viewCone.setMap(null); return; }
+  const hf = Math.min(170, rvHfov(v)) * k, R = r * 0.4, pts = [cam];
+  for (let i = 0; i <= 12; i++) { const a = pan - hf / 2 + hf * i / 12; pts.push(proj.coordsFromContainerPoint(new kakao.maps.Point(c.x + Math.sin(a) * R, c.y - Math.cos(a) * R))); }
+  viewCone.setPath(pts); viewCone.setMap(map);
 }
 function fitAll(){
   const vis = P.filter(p => p.lat !== null && fltFn()(p));
