@@ -91,12 +91,13 @@ body.all .rvtools{display:none}
 .card label.ck input{width:18px;height:18px;margin-top:1px;flex:none}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#15171a;color:#fff;padding:9px 14px;border-radius:10px;font-size:14px;z-index:60;max-width:calc(100% - 32px);text-align:center}
 .toast[hidden]{display:none}
+.updBar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:70;background:#1a73e8;color:#fff;border:0;border-radius:10px;padding:10px 14px;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:calc(100% - 24px);cursor:pointer}
 </style>
 </head>
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 13</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 14</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -222,6 +223,37 @@ const inflate = async s => new Response(new Blob([b64Bytes(s)]).stream().pipeThr
 const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
 const inKorea = (lat, lng) => lat > 32 && lat < 39.5 && lng > 123 && lng < 132.5;
 
+/* 페이지 14: GitHub Pages·브라우저가 예전 파일을 보여 주는 일이 잦아서, 열 때와 작업 중에 새 버전이 올라왔는지 스스로 확인.
+   열 때 새 버전이 있으면 바로 새로 받아 다시 열고(같은 주소 # 그대로), 작업 중이면 위에 "새로 고침" 띠를 띄움. 확인·옮긴 핀은 이 기기에 저장돼 있어 그대로 남음 */
+const PAGE_N = +((($('pageVer').textContent || '').match(/\d+/) || [0])[0]);
+const newestPage = async () => {
+  if (!/^https?:$/.test(location.protocol)) return 0;
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 2500);
+  try {
+    const r = await fetch(location.pathname + '?vc=' + Date.now().toString(36), {cache: 'no-store', signal: ac.signal});
+    const m = r.ok ? (await r.text()).match(/id="pageVer"[^>]*>페이지 (\d+)</) : null;
+    return m ? +m[1] : 0;
+  } catch(e) { return 0; } finally { clearTimeout(t); }
+};
+const goNewest = n => location.replace(location.pathname + '?v=p' + n + '-' + Date.now().toString(36) + location.hash);
+let updShown = false;
+const showUpd = n => {
+  if (updShown) return; updShown = true;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'updBar';
+  b.textContent = `🔄 새 버전(페이지 ${n})이 있습니다 · 눌러서 새로 고침 (확인한 것은 그대로 남음)`;
+  b.onclick = () => { if (typeof flushNow === 'function') flushNow(); goNewest(n); };
+  document.body.append(b);
+};
+let flushNow = null;
+{
+  const n = await newestPage();
+  let tried = ''; try { tried = sessionStorage.getItem('jjrv.upd') || ''; } catch(e) {}
+  if (n > PAGE_N) {
+    if (tried !== String(n)) { try { sessionStorage.setItem('jjrv.upd', String(n)); } catch(e) {} goNewest(n); return; }
+    showUpd(n);
+  }
+}
+
 /* ---- 앱에서 넘어온 내용 (주소창 # 뒤: 서버로 보내지지 않음). z = 압축, d = 압축 안 함 ---- */
 const H = new URLSearchParams(location.hash.slice(1));
 const hashKey = (H.get('k') || '').trim();
@@ -282,6 +314,11 @@ const saveGeo = () => { if (!geoSaveT) geoSaveT = setTimeout(saveGeoNow, 1500); 
 const flushAll = () => { if (chSaveT) saveChNow(); if (geoSaveT) saveGeoNow(); };
 addEventListener('pagehide', flushAll);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });
+flushNow = flushAll;
+/* 작업 중 새 버전 확인: 10분마다, 그리고 다른 앱에 갔다가 돌아올 때 */
+const updCheck = async () => { if (updShown || document.visibilityState !== 'visible') return; const n = await newestPage(); if (n > PAGE_N) showUpd(n); };
+setInterval(updCheck, 10 * 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') updCheck(); });
 /* 저장 공간이 찼을 때: 다른 작업에서 찾아 둔 주소 위치를 지우고(이 작업 것만 남김) 다시 저장 */
 lsFull = key => {
   const mine = new Set(D.p.map(a => String((a && a[3]) || '')));
