@@ -69,6 +69,7 @@ body.all .rvtools{display:none}
 .lbl{background:#15171a;color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .lbl.sel{background:#e0262b}
 .mapLblWrap{padding-bottom:48px;pointer-events:none}
+.mvFrom{width:12px;height:12px;border-radius:50%;border:2px dashed #e0262b;background:rgba(255,255,255,.7);pointer-events:none}
 .lbl.onmap{background:#fff;color:#15171a;border:2px solid #e0262b;font-size:13px;padding:3px 8px}
 .walker{width:30px;height:30px;border-radius:50%;background:rgba(29,111,224,.25);border:2px solid #1d6fe0;display:grid;place-items:center}
 .walker i{display:block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #1d6fe0;transform-origin:50% 70%}
@@ -89,7 +90,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 9</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 10</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -135,7 +136,10 @@ body.all .rvtools{display:none}
   <div class="row only-rv no-seq">
     <button class="btn ok" type="button" id="okBtn">✓ 전봇대 확인함</button>
     <button class="btn" type="button" id="hereBtn" title="지금 로드뷰 카메라가 서 있는 자리로 핀을 옮김">📍 핀을 로드뷰 자리로</button>
-    <button class="btn" type="button" id="resetBtn">↺ 원래 위치</button>
+  </div>
+  <div class="row no-seq">
+    <button class="btn" type="button" id="gpsBtn" title="현장에서 전봇대 옆에 서서 누르면, 휴대폰 위치(GPS)로 고른 핀을 옮김">🛰 내 위치로 핀 옮김</button>
+    <button class="btn" type="button" id="resetBtn" title="옮기기 전 자리로 핀을 되돌림">↺ 원래 위치</button>
   </div>
   <div class="row only-all no-seq">
     <button class="btn" type="button" id="goRvBtn">🛣 이 전봇대 로드뷰로 보기</button>
@@ -396,7 +400,7 @@ function askKey(why){
 }
 $('keySave').addEventListener('click', () => { const k = $('keyIn').value.trim(); if (!k) return; ls.set('jjrv.key', k); location.reload(); });
 
-let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, mapLabel, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null, rvClickOn = true, rvBackVp = null;
+let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, mapLabel, moveLine, moveFrom, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null, rvClickOn = true, rvBackVp = null;
 setMode(MODE, true);
 if (!P.length) { $('rvMsg').textContent = $('mapMsg').textContent = '전봇대 목록이 없습니다. 전주번호찰 앱의 “🗺 카카오 지도” 버튼으로 열어 주세요.'; $('sel').textContent = '앱에서 열어 주세요.'; }
 if (!KEY) { askKey('카카오 지도 JavaScript 키가 없습니다.'); return; }
@@ -460,6 +464,10 @@ function start(){
   const mlWrap = document.createElement('div'); mlWrap.className = 'mapLblWrap';
   const mlEl = document.createElement('div'); mlEl.className = 'lbl onmap'; mlWrap.append(mlEl);
   mapLabel = new kakao.maps.CustomOverlay({content: mlWrap, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 1, xAnchor: 0.5, zIndex: 20, clickable: false});
+  /* 핀을 옮겼으면 원래 자리 → 새 자리를 빨간 점선 화살표로 */
+  moveLine = new kakao.maps.Polyline({path: [new kakao.maps.LatLng(34.57, 126.6), new kakao.maps.LatLng(34.57, 126.6)], strokeWeight: 3, strokeColor: '#e0262b', strokeOpacity: 0.9, strokeStyle: 'shortdash', endArrow: true, zIndex: 15});
+  const mfEl = document.createElement('div'); mfEl.className = 'mvFrom'; mfEl.title = '옮기기 전 자리';
+  moveFrom = new kakao.maps.CustomOverlay({content: mfEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 0.5, xAnchor: 0.5, zIndex: 14, clickable: false});
 
   kakao.maps.event.addListener(map, 'click', e => {
     if (clickMode === 'pin') { const p = P[cur]; if (!p) return; setPin(p, e.latLng.getLat(), e.latLng.getLng()); toast('핀을 옮겼습니다.'); }
@@ -472,6 +480,8 @@ function start(){
   document.querySelectorAll('.rvtools [data-v]').forEach(b => b.addEventListener('click', () => { const [k, s] = b.dataset.v.split(','); nudge(k, +s); }));
   initRvClick();
   $('okBtn').addEventListener('click', () => { const p = P[cur]; if (!p) return; if (p.lat === null) { toast('위치를 모르는 전봇대입니다. 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍어 주세요.'); return; } p.rv = !p.rv; persist(p); drawMarker(p); showSel(); if (p.rv) toast('확인 표시를 했습니다.'); });
+  $('gpsBtn').addEventListener('click', pinToMyPos);
+  $('mClickPin').addEventListener('click', () => { if (clickMode === 'pin') toast('핀 옮기기: 지도에서 전봇대가 실제 있는 자리(길 위 등)를 누르면 빨간 핀이 그리로 옮겨지고, 원래 자리에서 점선 화살표로 표시됩니다. 빨간 핀을 손가락으로 끌어도 됩니다.'); });
   $('hereBtn').addEventListener('click', () => { const p = P[cur]; if (!p || !rvReady) return; const pos = rv.getPosition(); setPin(p, pos.getLat(), pos.getLng()); toast('핀을 로드뷰 카메라 자리로 옮겼습니다. 전봇대 쪽으로 조금 더 옮기려면 지도에서 핀을 끄세요.'); });
   $('resetBtn').addEventListener('click', () => {
     const p = P[cur]; if (!p) return;
@@ -526,9 +536,38 @@ function setPin(p, lat, lng){
 function placeMapLabel(){
   if (!mapLabel) return;
   const p = P[cur];
+  const o = p && p.lat !== null && p.src === 'moved' ? origOf(p) : null;
+  if (o && distM({lat: o[0], lng: o[1]}, p) >= 0.5) {
+    const a = new kakao.maps.LatLng(o[0], o[1]);
+    moveLine.setPath([a, new kakao.maps.LatLng(p.lat, p.lng)]); moveLine.setMap(map);
+    moveFrom.setPosition(a); moveFrom.setMap(map);
+  } else { moveLine.setMap(null); moveFrom.setMap(null); }
   if (!p || p.lat === null) { mapLabel.setMap(null); return; }
   mapLabel.getContent().firstChild.textContent = pickText(cur);
   mapLabel.setPosition(new kakao.maps.LatLng(p.lat, p.lng)); mapLabel.setMap(map);
+}
+/* 옮기기 전 자리: 앱에 저장된 좌표, 없으면 주소로 찾은 자리 */
+const origOf = p => p.lat0 !== null && p.lng0 !== null ? [p.lat0, p.lng0] : GEO[p.addr] || null;
+/* 🛰 내 위치로 핀 옮김: 현장에서 전봇대 옆에 서서 누름 */
+function pinToMyPos(){
+  const p = P[cur]; if (!p) return;
+  if (!navigator.geolocation) { toast('이 브라우저는 위치(GPS)를 쓸 수 없습니다. 크롬이나 삼성 인터넷으로 열어 주세요.'); return; }
+  const b = $('gpsBtn'); b.disabled = true; b.textContent = '🛰 위치 찾는 중…';
+  const done = () => { b.disabled = false; b.textContent = '🛰 내 위치로 핀 옮김'; };
+  navigator.geolocation.getCurrentPosition(g => {
+    done();
+    if (P[cur] !== p) return;
+    const lat = g.coords.latitude, lng = g.coords.longitude, acc = Math.round(g.coords.accuracy || 0);
+    const far = p.lat !== null ? Math.round(distM(p, {lat, lng})) : null;
+    const msg = `“${pickText(cur)}” 핀을 지금 내 위치로 옮길까요?\n\n위치 정확도: 약 ±${acc}m` + (far !== null ? `\n지금 핀에서 ${far.toLocaleString()}m 떨어진 자리입니다.` : '') + (acc > 30 ? '\n\n정확도가 낮습니다. 하늘이 트인 곳에서 잠깐 기다렸다 다시 누르면 더 정확해집니다.' : '') + (far !== null && far > 500 ? '\n\n⚠ 500m 넘게 떨어져 있습니다. 고른 전봇대가 맞는지 확인하세요.' : '');
+    if (!confirm(msg)) return;
+    setPin(p, lat, lng);
+    if (map) { if (map.getLevel() > 3) map.setLevel(3); map.panTo(new kakao.maps.LatLng(lat, lng)); }
+    toast(`핀을 내 위치로 옮겼습니다 (±${acc}m). 다 하면 “📤 앱으로 보내기”로 저장하세요.`);
+  }, e => {
+    done();
+    toast(e && e.code === 1 ? '위치 사용이 막혀 있습니다. 브라우저 주소창의 🔒(또는 설정 → 사이트 권한 → 위치)에서 허용해 주세요.' : '위치를 찾지 못했습니다. 밖으로 나가 잠시 뒤 다시 눌러 주세요.');
+  }, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
 }
 function drawMarker(p){
   if (P[cur] === p) placeMapLabel();
@@ -670,6 +709,8 @@ function showSel(){
   const b = document.createElement('b'); b.textContent = (p.name || '(이름 없음)') + (p.code ? ' · ' + p.code : ''); el.append(b);
   if (p.addr) el.append(document.createElement('br'), document.createTextNode(p.addr));
   const st = document.createElement('span'); st.className = 'st ' + s[0]; st.textContent = s[1];
+  const o = p.src === 'moved' && p.lat !== null ? origOf(p) : null;
+  if (o) st.textContent += ` · 원래 자리에서 ${Math.round(distM({lat: o[0], lng: o[1]}, p)).toLocaleString()}m 옮김`;
   el.append(document.createElement('br'), st, document.createTextNode((p.att ? ' · 부착완료' : ' · 미부착') + (p.rv ? (p.by === 'a' ? ' · ◐ 자동 통과' : ' · ✓ 수동 확인') : '') + (p.pd === -1 ? ' · 로드뷰 없음' : p.pd ? ` · 로드뷰 ${p.pd}m 안` : '') + (CREW.length ? ` · 👷 ${crewName(p.w)}` : '')));
   $('okBtn').textContent = p.rv ? '✓ 확인함 (누르면 해제)' : '✓ 전봇대 확인함';
   $('okBtn').classList.toggle('primary', !p.rv); $('okBtn').classList.toggle('ok', p.rv);
