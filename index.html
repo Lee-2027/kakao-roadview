@@ -68,6 +68,8 @@ body.all .rvtools{display:none}
 .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 .lbl{background:#15171a;color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .lbl.sel{background:#e0262b}
+.mapLblWrap{padding-bottom:48px;pointer-events:none}
+.lbl.onmap{background:#fff;color:#15171a;border:2px solid #e0262b;font-size:13px;padding:3px 8px}
 .walker{width:30px;height:30px;border-radius:50%;background:rgba(29,111,224,.25);border:2px solid #1d6fe0;display:grid;place-items:center}
 .walker i{display:block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #1d6fe0;transform-origin:50% 70%}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;padding:16px;z-index:50}
@@ -87,7 +89,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 8</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 9</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -145,7 +147,7 @@ body.all .rvtools{display:none}
     <button class="btn primary" type="button" id="seqStartBtn" title="한 장씩 보고 직접 ✓ 맞음 · 건너뛰기를 누름">▶ 수동 확인 시작</button>
     <button class="btn" type="button" id="autoStartBtn" title="정한 시간마다 저절로 다음 전봇대로. 이상한 것만 S(건너뛰기)">⏩ 자동 넘기기 시작</button>
     <select id="autoSec" aria-label="자동 넘기기 간격" style="flex:0 0 auto;width:auto;border:1px solid var(--line);border-radius:9px;padding:9px 8px;background:var(--surface-2);color:var(--fg)">
-      <option value="2" selected>2초</option><option value="3">3초</option><option value="4">4초</option><option value="6">6초</option><option value="8">8초</option></select>
+      <option value="3">3초</option><option value="4" selected>4초</option><option value="6">6초</option><option value="8">8초</option></select>
   </div>
   <div class="row only-seq" id="autoRow" hidden>
     <button class="btn" type="button" id="seqPauseBtn">⏸ 일시정지 <small>스페이스</small></button>
@@ -358,7 +360,8 @@ function updSum(){
 
 /* ---- 전봇대 고르기 목록 ---- */
 const pick = $('pick');
-P.forEach((p, i) => pick.append(new Option(`${i + 1}. ${p.name || p.code || '(이름 없음)'}${p.code && p.name ? ' · ' + p.code : ''}`, String(i))));
+const pickText = i => { const p = P[i]; return `${i + 1}. ${p.name || p.code || '(이름 없음)'}${p.code && p.name ? ' · ' + p.code : ''}`; };
+P.forEach((p, i) => pick.append(new Option(pickText(i), String(i))));
 pick.addEventListener('change', () => select(+pick.value, true));
 $('prevBtn').addEventListener('click', () => select(cur - 1, true));
 $('nextBtn').addEventListener('click', () => select(cur + 1, true));
@@ -393,7 +396,7 @@ function askKey(why){
 }
 $('keySave').addEventListener('click', () => { const k = $('keyIn').value.trim(); if (!k) return; ls.set('jjrv.key', k); location.reload(); });
 
-let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null, rvClickOn = true, rvBackVp = null;
+let map, rv = null, rvc, geocoder, places, clusterer, walker, walkerArrow, rvMarker, rvLabel, mapLabel, rvReady = false, aimNext = true, clickMode = 'rv', SEQ = null, rvClickOn = true, rvBackVp = null;
 setMode(MODE, true);
 if (!P.length) { $('rvMsg').textContent = $('mapMsg').textContent = '전봇대 목록이 없습니다. 전주번호찰 앱의 “🗺 카카오 지도” 버튼으로 열어 주세요.'; $('sel').textContent = '앱에서 열어 주세요.'; }
 if (!KEY) { askKey('카카오 지도 JavaScript 키가 없습니다.'); return; }
@@ -453,6 +456,10 @@ function start(){
   rvc = new kakao.maps.RoadviewClient();
   const wEl = document.createElement('div'); wEl.className = 'walker'; walkerArrow = document.createElement('i'); wEl.append(walkerArrow);
   walker = new kakao.maps.CustomOverlay({content: wEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 0.5, xAnchor: 0.5, zIndex: 5});
+  /* 지도에서 고른 핀 위에 "순번. 이름 · 전산화번호" 이름표 */
+  const mlWrap = document.createElement('div'); mlWrap.className = 'mapLblWrap';
+  const mlEl = document.createElement('div'); mlEl.className = 'lbl onmap'; mlWrap.append(mlEl);
+  mapLabel = new kakao.maps.CustomOverlay({content: mlWrap, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 1, xAnchor: 0.5, zIndex: 20, clickable: false});
 
   kakao.maps.event.addListener(map, 'click', e => {
     if (clickMode === 'pin') { const p = P[cur]; if (!p) return; setPin(p, e.latLng.getLat(), e.latLng.getLng()); toast('핀을 옮겼습니다.'); }
@@ -516,7 +523,15 @@ function makeMarker(p){
 function setPin(p, lat, lng){
   p.lat = lat; p.lng = lng; p.src = 'moved'; persist(p); drawMarker(p); placeRvMarker(); showSel(); aimNext = true; aim();
 }
+function placeMapLabel(){
+  if (!mapLabel) return;
+  const p = P[cur];
+  if (!p || p.lat === null) { mapLabel.setMap(null); return; }
+  mapLabel.getContent().firstChild.textContent = pickText(cur);
+  mapLabel.setPosition(new kakao.maps.LatLng(p.lat, p.lng)); mapLabel.setMap(map);
+}
 function drawMarker(p){
+  if (P[cur] === p) placeMapLabel();
   let m = markers.get(p.id);
   if (p.lat === null) { if (m) { clusterer.removeMarker(m); markers.delete(p.id); } return; }
   const sel = P[cur] === p;
@@ -649,6 +664,7 @@ function openRv(latlng, retry){
 const SRC_TXT = {saved: ['saved', '앱에 저장된 좌표'], addr: ['addr', '주소로 찾은 위치 (대략)'], moved: ['moved', '핀을 옮김 (앱으로 보내야 저장됨)'], wait: ['addr', '주소로 위치 찾는 중…'], none: ['none', '주소·좌표 없음 — 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍으세요'], miss: ['none', '주소로 위치를 못 찾음 — 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍으세요']};
 function showSel(){
   const p = P[cur]; if (!p) return;
+  placeMapLabel();
   const s = SRC_TXT[p.src] || SRC_TXT.none, el = $('sel');
   el.replaceChildren();
   const b = document.createElement('b'); b.textContent = (p.name || '(이름 없음)') + (p.code ? ' · ' + p.code : ''); el.append(b);
