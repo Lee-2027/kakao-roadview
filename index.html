@@ -97,7 +97,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 14</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 15</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -354,12 +354,15 @@ document.title = $('ttl').textContent;
 
 const changed = p => p.rv !== p.rv0 || (p.rv && p.by !== p.by0) || (p.pd !== null && p.pd !== p.pd0) || p.src === 'moved' || (p.lat0 === null && p.lat !== null && p.rv);
 const geoOnly = p => p.src === 'addr' && p.lat0 === null && !changed(p);
+/* 페이지 15: 좌표를 보낼 때 일곱째 칸에 “사람이 손으로 옮긴 핀”(1)인지 “주소로 찾은 위치”(0)인지 함께 보냄 (v 3).
+   앱(109부터)은 옮긴 핀을 따로 표시해 두고, 나중에 현장 사진 위치나 계산 좌표로 바꾸지 않음. 예전 앱은 일곱째 칸을 읽지 않으므로 그대로 동작 */
+const sendsPos = p => (p.src === 'moved' || p.lat0 === null) && p.lat !== null;
 function exportCode(incGeo){
   const list = P.filter(p => changed(p) || (incGeo && geoOnly(p))).map(p => {
-    const pos = (p.src === 'moved' || p.lat0 === null) && p.lat !== null;
-    return [p.id, pos ? +p.lat.toFixed(7) : null, pos ? +p.lng.toFixed(7) : null, p.rv ? 1 : 0, p.rv ? p.by || 'm' : '', p.pd];
+    const pos = sendsPos(p);
+    return [p.id, pos ? +p.lat.toFixed(7) : null, pos ? +p.lng.toFixed(7) : null, p.rv ? 1 : 0, p.rv ? p.by || 'm' : '', p.pd, pos && p.src === 'moved' ? 1 : 0];
   });
-  return {n: list.length, code: 'JJRV1.' + b64e(JSON.stringify({v:2, job: JOB, at: Date.now(), p: list}))};
+  return {n: list.length, code: 'JJRV1.' + b64e(JSON.stringify({v:3, job: JOB, at: Date.now(), p: list}))};
 }
 function persist(p){
   const c = CH[p.id] = CH[p.id] || {};
@@ -421,7 +424,8 @@ function fillSend(){
   $('incGeoRow').hidden = !g;
   $('incGeoTxt').textContent = `주소로 찾은 위치(대략)도 좌표로 보내기 (${g}개). 켜면 앱의 지도·길찾기가 이 위치로 바로 열립니다. 실제 전봇대 자리와 수십 m 다를 수 있습니다.`;
   const nm = P.filter(p => p.rv && p.by !== 'a').length, na = P.filter(p => p.rv && p.by === 'a').length, nn = P.filter(p => p.pd === -1).length;
-  $('sendSum').textContent = e.n ? `전봇대 ${e.n}개 (핀 위치·확인 표시${inc && g ? '·찾은 위치' : ''})를 앱으로 보냅니다. 지금까지 수동 확인 ${nm} · 자동 통과 ${na}${nn ? ` · 로드뷰 없음 ${nn}` : ''}. 앱에서도 수동·자동이 따로 표시됩니다.` : '아직 바뀐 것이 없습니다. 전봇대를 확인하거나 핀을 옮긴 뒤 보내세요.';
+  const nmv = P.filter(p => p.src === 'moved' && p.lat !== null).length;
+  $('sendSum').textContent = e.n ? `전봇대 ${e.n}개 (핀 위치·확인 표시${inc && g ? '·찾은 위치' : ''})를 앱으로 보냅니다.${nmv ? ` 손으로 옮긴 핀 ${nmv}개는 앱에 “옮긴 핀”으로 표시되어, 나중에 현장 사진을 찍어도 사진 위치로 바뀌지 않습니다.` : ''} 지금까지 수동 확인 ${nm} · 자동 통과 ${na}${nn ? ` · 로드뷰 없음 ${nn}` : ''}. 앱에서도 수동·자동이 따로 표시됩니다.` : '아직 바뀐 것이 없습니다. 전봇대를 확인하거나 핀을 옮긴 뒤 보내세요.';
   $('sendTxt').value = e.n ? e.code : '';
   $('copyBtn').disabled = !e.n;
 }
