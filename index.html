@@ -97,7 +97,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 17</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 18</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -110,7 +110,7 @@ body.all .rvtools{display:none}
       <button type="button" data-v="zoom,1" aria-label="더 확대">＋</button><button type="button" data-v="zoom,-1" aria-label="덜 확대">－</button>
       <button type="button" data-v="tilt,-5" aria-label="위로 보기">▲</button><button type="button" data-v="tilt,5" aria-label="아래로 보기">▼</button>
       <button type="button" data-v="pan,-8" aria-label="왼쪽으로 돌리기">◀</button><button type="button" data-v="pan,8" aria-label="오른쪽으로 돌리기">▶</button>
-      <a id="kmLink" target="_blank" rel="noopener" title="카카오맵에서 지금 보는 사진 · 방향 그대로 가장 크게 열기. 카카오맵은 크게 확대하면 고화질 사진으로 바뀌어 번호찰 글자가 더 선명합니다. 다른 날짜 사진도 거기서 고릅니다 (휴대폰은 카카오맵 앱으로 열림)">✨ 고화질</a>
+      <a id="kmLink" target="_blank" rel="noopener" title="카카오맵에서 지금 보는 사진 · 방향 그대로 가장 크게 열기. 카카오맵은 크게 확대하면 고화질 사진으로 바뀌어 약 1.7배 선명합니다. 다만 번호찰 글자까지 읽히는 일은 드뭅니다 (4m 앞 정면 사진에서도 못 읽음 · 2026-12-14 시험). 번호는 현장 사진으로 확인하세요. 다른 날짜 사진도 거기서 고릅니다 (휴대폰은 카카오맵 앱으로 열림)">✨ 고화질</a>
     </div>
   </div>
   <div id="mapWrap"><div id="map" aria-label="지도"></div><div class="msg" id="mapMsg">지도 준비 중…</div>
@@ -214,7 +214,7 @@ const ls = {get(k){ try { return localStorage.getItem(k); } catch(e){ return nul
     return false;
   }};
 let toastT = 0;
-const toast = t => { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { x.hidden = true; }, 2600); };
+const toast = (t, ms) => { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { x.hidden = true; }, ms || 2600); };
 const bytesB64 = b => { let bin = ''; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const b64Bytes = s => { s = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
 const b64e = s => bytesB64(new TextEncoder().encode(s));
@@ -330,7 +330,9 @@ lsFull = key => {
 if (LAST_PENDING) ls.set('jjrv.last', LAST_PENDING);
 const P = D.p.filter(a => Array.isArray(a) && a[0]).map(a => {
   const p = {id: String(a[0]), name: String(a[1] || ''), code: String(a[2] || ''), addr: String(a[3] || ''), lat0: num(a[4]), lng0: num(a[5]), rv0: !!a[6], att: !!a[7], w: Number.isInteger(a[8]) ? a[8] : -1,
-    by0: a[9] === 'a' ? 'a' : a[6] ? 'm' : '', pd0: [20, 40, 80, -1].includes(a[10]) ? a[10] : null};
+    by0: a[9] === 'a' ? 'a' : a[6] ? 'm' : '', pd0: [20, 40, 80, -1].includes(a[10]) ? a[10] : null,
+    /* 페이지 18: 앱(114부터)이 열두째 칸에 좌표가 어디서 왔는지 넘김. j 전산화번호로 계산 · a 주소로 찾음 · p 현장 사진 · m 옮긴 핀 · h 직접 넣음 · '' 모름(예전 앱 · 엑셀 좌표) */
+    g0: ['j', 'a', 'p', 'm', 'h'].includes(a[11]) ? a[11] : ''};
   const c = CH[p.id] || {};
   p.rv = typeof c.rv === 'boolean' ? c.rv : p.rv0;
   /* by: 확인한 방식 m = 사람이 직접(수동) · a = 자동 넘기기로 통과 / pd: 가장 가까운 로드뷰 사진 20·40·80m 안, -1 = 80m 안에 없음 */
@@ -347,6 +349,15 @@ const P = D.p.filter(a => Array.isArray(a) && a[0]).map(a => {
 /* 같은 주소 전봇대 묶음 (위치를 찾으면 같은 주소 전부에 한 번에 넣음 · 1만 장에서도 빠르게) */
 const ADDR = new Map(); for (const p of P) if (p.addr) { const a = ADDR.get(p.addr); if (a) a.push(p); else ADDR.set(p.addr, [p]); }
 const IDX = new Map(P.map((p, i) => [p, i])), BYID = new Map(P.map(p => [p.id, p]));
+/* 대략 자리 핀: 전산화번호로 계산했거나 주소로 찾은 좌표. 전봇대가 실제로 선 자리가 아니라 그 근처임.
+   전산화번호 좌표는 50m 칸(숫자 블록은 100m 칸)의 가운데라, 같은 칸의 전봇대(끝자리만 다른 번호)는 모두 한 점에 겹침.
+   그래서 대략 자리 핀은 ① 핀 쪽으로 확대하지 않고 넓게 보여 주고 ② 누른 전봇대까지의 거리를 핀으로 어림하지 않음 */
+const approxPin = p => !!p && p.lat !== null && (p.src === 'addr' || (p.src === 'saved' && (p.g0 === 'j' || p.g0 === 'a')));
+const cellM = p => { const m = String(p.code || '').toUpperCase().replace(/[^0-9A-Z]/g, '').match(/^\d{4}([A-HPQRSWXYZ1-4])\d{3}$/); return m ? (/\d/.test(m[1]) ? 100 : 50) : 0; };
+const spotKey = p => p.lat0.toFixed(6) + ',' + p.lng0.toFixed(6);
+const SPOT = new Map(); for (const p of P) if (p.lat0 !== null && p.lng0 !== null) { const k = spotKey(p), a = SPOT.get(k); if (a) a.push(p); else SPOT.set(k, [p]); }
+/* 같은 점에 겹쳐 있는 다른 전봇대 (앱에 저장된 좌표 그대로인 것만. 핀을 옮긴 것은 빠짐) */
+const spotMates = p => p.src === 'saved' && p.lat0 !== null && p.lng0 !== null ? (SPOT.get(spotKey(p)) || []).filter(q => q !== p && q.src === 'saved') : [];
 let cur = Math.max(0, P.findIndex(p => p.id === D.focus));
 let MODE = D.mode === 'all' || (!D.focus && P.length > 1) ? 'all' : 'rv';
 $('ttl').textContent = (D.t ? D.t + ' · ' : '') + '전주번호찰 지도';
@@ -693,12 +704,21 @@ function aim(){
   const p = P[cur]; if (!rv || !rvReady || !p || p.lat === null) return;
   const c = rv.getPosition(); if (!c) return;
   const d = {lat: p.lat, lng: p.lng}, o = {lat: c.getLat(), lng: c.getLng()};
-  const m = distM(o, d);
-  if (m < 0.3) { aimNext = false; if (zoomNext) { zoomNext = false; rv.setViewpoint({...rv.getViewpoint(), tilt: 0, zoom: 1}); } return; }
-  const zoom = zoomNext ? (m < 5 ? 1 : m < 10 ? 2 : 3) : 0;
+  const m = distM(o, d), apx = approxPin(p);
+  if (m < 0.3) { aimNext = false; if (zoomNext) { zoomNext = false; rv.setViewpoint({...rv.getViewpoint(), tilt: 0, zoom: apx ? 0 : 1}); if (apx) apxSay(p); } return; }
+  /* 대략 자리 핀은 그쪽으로 확대하면 전봇대가 화면 밖일 때가 많아, 핀 쪽을 넓게(0단계) 보여 줌 */
+  const zoom = zoomNext && !apx ? (m < 5 ? 1 : m < 10 ? 2 : 3) : 0;
   rv.setViewpoint({pan: bearing(o, d), tilt: 0, zoom});
-  if (zoomNext) toast(`전봇대까지 약 ${Math.round(m)}m · 확대 ${zoom}단계. 번호찰이 안 보이면 ▲▼◀▶로 맞추세요. 글자가 흐리면 ✨ 고화질.`);
+  if (zoomNext) { if (apx) apxSay(p); else toast(`전봇대까지 약 ${Math.round(m)}m · 확대 ${zoom}단계. 번호찰이 안 보이면 ▲▼◀▶로 맞추세요. 글자가 흐리면 ✨ 고화질.`); }
   aimNext = false; zoomNext = false;
+}
+/* 대략 자리 핀 안내: 처음 한 번은 까닭까지, 그다음부터는 짧게 */
+let apxTold = false;
+function apxSay(p){
+  const c = p.src === 'saved' && p.g0 === 'j' ? cellM(p) : 0, how = p.src === 'saved' && p.g0 === 'j' ? '전산화번호로 계산한' : '주소로 찾은';
+  toast(apxTold ? '대략 자리 핀이라 넓게 보여 드립니다. 전봇대를 찾아 누르면 확대됩니다.'
+    : `이 핀은 ${how} 대략 자리라, 실제 전봇대는 근처${c ? ` (보통 ${c}m 안)` : ''} 어딘가에 있습니다. 넓게 보여 드리니 ◀▶로 둘러보고, 전봇대를 누르면 확대됩니다.`, apxTold ? 0 : 8000);
+  apxTold = true;
 }
 /* 🔍 번호찰 확대: 핀에서 가장 가까운 로드뷰 사진(20m → 40m → 80m 안)으로 옮긴 뒤 정면·확대 */
 function zoomToPole(){
@@ -741,7 +761,7 @@ function rvPointToView(dx, dy, h, v){
   return {pan: (((v.pan || 0) + Math.atan2(dx, Z) / k) % 360 + 360) % 360, tilt: -Math.atan2(Y, Math.hypot(dx, Z)) / k};
 }
 /* 누른 전봇대 앞으로 가기: 누른 전봇대가 서 있는 자리를 어림해, 거기서 가장 가까운 로드뷰 사진으로 옮긴 뒤 다시 번호찰 쪽을 가장 크게 봄.
-   자리 어림 ① 고른 전봇대의 핀이 누른 방향과 맞으면 핀까지의 거리 ② 아니면 자리를 옮겨 같은 전봇대를 두 번 눌렀을 때 두 방향이 만나는 곳.
+   자리 어림 ① 고른 전봇대의 핀이 누른 방향과 맞으면 핀까지의 거리 (대략 자리 핀은 전봇대 자리가 아니므로 쓰지 않음 · 페이지 18) ② 아니면 자리를 옮겨 같은 전봇대를 두 번 눌렀을 때 두 방향이 만나는 곳.
    로드뷰 사진은 차가 지나간 길 위에만 있어 그보다 더 가까이는 못 감. 사진 속 전봇대까지의 거리는 사진만으로는 알 수 없어 ①② 가 다 안 되면 확대만 함 */
 const angDiff = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
 const destPt = (o, brg, d) => { const k = Math.PI / 180; return {lat: o.lat + d * Math.cos(brg * k) / 6371000 / k, lng: o.lng + d * Math.sin(brg * k) / (6371000 * Math.cos(o.lat * k)) / k}; };
@@ -763,7 +783,7 @@ function rvApproach(view, done){
   const c = rv.getPosition(); if (!c || !isFinite(c.getLat()) || !isFinite(c.getLng())) return done({how: 'none'});
   const k = Math.PI / 180, o = {lat: c.getLat(), lng: c.getLng()}, p = P[cur], at = cur, ray = {o, brg: view.pan, i: cur, t: Date.now()};
   let d = null;
-  if (p && p.lat !== null) {
+  if (p && p.lat !== null && !approxPin(p)) {
     const dp = distM(o, p), da = angDiff(view.pan, bearing(o, p));
     if (dp <= 150 && (da <= 10 || (da <= 30 && dp * Math.sin(da * k) <= 2.5))) d = Math.max(1, dp * Math.cos(da * k));
   }
@@ -792,7 +812,7 @@ function rvApproach(view, done){
 }
 function initRvClick(){
   const pad = $('rvClick'), ring = $('rvRing'), k = 180 / Math.PI;
-  let st = null, ringT = 0, wheelAt = 0, told = false;
+  let st = null, ringT = 0, wheelAt = 0, told = false, toldApx = false;
   const setOn = (on, say) => {
     rvClickOn = on; ls.set('jjrv.rvClick', on ? '1' : '0'); pad.hidden = !on;
     const b = $('rvClickBtn'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '🖱 누르면 확대' : '🚶 누르면 이동';
@@ -838,6 +858,7 @@ function initRvClick(){
       if (r.how === 'moved') toast(`전봇대 앞 사진으로 옮겨 가장 크게 확대했습니다 (약 ${Math.round(r.d)}m → ${Math.round(r.d2)}m). 흐리면 ✨ 고화질, ↩ 로 되돌립니다.`);
       else if (r.how === 'close') toast(`가장 크게 확대했습니다. 전봇대까지 약 ${Math.round(r.d)}m로 이미 가까이 있습니다. 흐리면 ✨ 고화질.`);
       else if (r.how === 'near') toast(`가장 크게 확대했습니다. 전봇대까지 약 ${Math.round(r.d)}m: 로드뷰 사진 가운데 여기가 가장 가깝습니다. 흐리면 ✨ 고화질.`);
+      else if (approxPin(P[cur])) { toast(toldApx ? '확대했습니다. 자리를 옮겨 같은 전봇대를 한 번 더 누르면 그 앞으로 갑니다.' : '누른 자리를 가장 크게 확대했습니다. 이 핀은 대략 자리라 전봇대까지의 거리를 알 수 없어 앞으로 가지는 못했습니다. 지도를 눌러 옆 자리로 옮긴 뒤 같은 전봇대를 다시 누르면, 두 방향이 만나는 자리를 찾아 그 앞으로 갑니다.', toldApx ? 0 : 8000); toldApx = true; }
       else if (!told) { told = true; toast('누른 자리를 가장 크게 확대했습니다. 핀이 누른 전봇대와 다른 곳에 있어 앞으로 가지는 못했습니다. “🚶 누르면 이동”으로 한 칸 옮긴 뒤 같은 전봇대를 다시 누르면, 두 방향이 만나는 자리를 찾아 그 앞으로 갑니다.'); }
     });
   };
@@ -856,10 +877,20 @@ function openRv(latlng, retry){
   tryOne();
 }
 const SRC_TXT = {saved: ['saved', '앱에 저장된 좌표'], addr: ['addr', '주소로 찾은 위치 (대략)'], moved: ['moved', '핀을 옮김 (앱으로 보내야 저장됨)'], wait: ['addr', '주소로 위치 찾는 중…'], none: ['none', '주소·좌표 없음 — 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍으세요'], miss: ['none', '주소로 위치를 못 찾음 — 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍으세요']};
+/* 앱에 저장된 좌표가 어디서 왔는지 (앱 114부터 넘겨줌). 계산 · 주소 좌표는 전봇대가 실제로 선 자리가 아니라 대략 자리라 색을 달리함 */
+const SAVED_TXT = {j: ['addr', '📐 전산화번호로 계산한 대략 자리'], a: ['addr', '🏠 주소로 찾은 위치 (대략)'], p: ['saved', '📷 현장 사진 위치'], m: ['saved', '📍 지도에서 옮긴 핀 (앱에 저장됨)'], h: ['saved', '✏️ 직접 넣은 좌표']};
+function srcText(p){
+  const s = (p.src === 'saved' && SAVED_TXT[p.g0]) || SRC_TXT[p.src] || SRC_TXT.none;
+  let t = s[1];
+  if (p.src === 'saved' && p.g0 === 'j') { const c = cellM(p); t += c ? ` · 실제 전봇대는 보통 ${c}m 안` : ' · 실제 전봇대는 이 근처'; }
+  const mates = spotMates(p);
+  if (mates.length) t += ` · 같은 점에 겹친 전봇대 ${mates.length}개 더 (${mates.slice(0, 4).map(q => q.code || q.name || '이름 없음').join(' · ')}${mates.length > 4 ? ' …' : ''})`;
+  return [s[0], t];
+}
 function showSel(){
   const p = P[cur]; if (!p) return;
   placeMapLabel();
-  const s = SRC_TXT[p.src] || SRC_TXT.none, el = $('sel');
+  const s = srcText(p), el = $('sel');
   el.replaceChildren();
   const b = document.createElement('b'); b.textContent = (p.name || '(이름 없음)') + (p.code ? ' · ' + p.code : ''); el.append(b);
   if (p.addr) el.append(document.createElement('br'), document.createTextNode(p.addr));
@@ -876,6 +907,7 @@ function showSel(){
 /* ✨ 고화질: 카카오맵 사이트에서 지금 로드뷰와 같은 사진 · 같은 방향을 가장 크게 열어 줌.
    카카오 지도 API 로드뷰는 정육면체 6면 사진(면마다 1200픽셀)만 써서, 끝까지 확대해도 글자가 덜 선명함.
    카카오맵 사이트는 크게 확대하면 같은 사진의 고화질본(가로 8192픽셀)으로 바꿔 보여 줘 약 1.7배 선명함 (2026-12-14 직접 확인).
+   그래도 번호찰 글자까지는 거의 안 읽힘: 같은 날 전봇대 3개를 고화질 · 가장 크게 봤는데 4.3m 앞 정면에서도 번호찰이 가로 50 · 세로 105픽셀쯤이라 글자가 뭉개짐. 번호 맞추기는 현장 사진으로.
    둘 다 가장 크게 확대하면 세로 30°까지 — 더 크게 보이는 것이 아니라 더 선명한 것.
    주소는 카카오맵 “공유” 주소와 같은 형식: zoom 0~6은 API 확대 -3~3과 같은 화각이고 6이 가장 크게. 휴대폰에서는 카카오맵이 앱으로 넘겨 줌(같은 사진 · 방향).
    로드뷰가 아직 열리지 않았으면 예전처럼 전봇대 자리 로드뷰 주소 */
