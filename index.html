@@ -97,7 +97,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 15</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 16</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -110,7 +110,7 @@ body.all .rvtools{display:none}
       <button type="button" data-v="zoom,1" aria-label="더 확대">＋</button><button type="button" data-v="zoom,-1" aria-label="덜 확대">－</button>
       <button type="button" data-v="tilt,-5" aria-label="위로 보기">▲</button><button type="button" data-v="tilt,5" aria-label="아래로 보기">▼</button>
       <button type="button" data-v="pan,-8" aria-label="왼쪽으로 돌리기">◀</button><button type="button" data-v="pan,8" aria-label="오른쪽으로 돌리기">▶</button>
-      <a id="kmLink" target="_blank" rel="noopener" title="카카오맵에서 같은 자리 로드뷰 열기 (다른 날짜 사진 고르기)">📅 다른 날짜</a>
+      <a id="kmLink" target="_blank" rel="noopener" title="카카오맵에서 지금 보는 사진 · 방향 그대로 가장 크게 열기. 카카오맵은 크게 확대하면 고화질 사진으로 바뀌어 번호찰 글자가 더 선명합니다. 다른 날짜 사진도 거기서 고릅니다 (휴대폰은 카카오맵 앱으로 열림)">✨ 고화질</a>
     </div>
   </div>
   <div id="mapWrap"><div id="map" aria-label="지도"></div><div class="msg" id="mapMsg">지도 준비 중…</div>
@@ -526,6 +526,8 @@ function start(){
   $('mSat').addEventListener('click', () => { const on = $('mSat').getAttribute('aria-pressed') !== 'true'; $('mSat').setAttribute('aria-pressed', String(on)); map.setMapTypeId(on ? kakao.maps.MapTypeId.HYBRID : kakao.maps.MapTypeId.ROADMAP); });
   $('fitBtn').addEventListener('click', () => fitAll());
   $('zoomBtn').addEventListener('click', zoomToPole);
+  /* 누르기 바로 전에 주소를 지금 보는 사진 · 방향으로 맞춤 (돌리자마자 눌러도 맞게) */
+  ['pointerdown', 'focus'].forEach(t => $('kmLink').addEventListener(t, setKm));
   document.querySelectorAll('.rvtools [data-v]').forEach(b => b.addEventListener('click', () => { const [k, s] = b.dataset.v.split(','); nudge(k, +s); }));
   initRvClick();
   $('okBtn').addEventListener('click', () => { const p = P[cur]; if (!p) return; if (p.lat === null) { toast('위치를 모르는 전봇대입니다. 지도에서 “📍 누르면 핀 옮김”으로 자리를 찍어 주세요.'); return; } p.rv = !p.rv; persist(p); drawMarker(p); showSel(); if (p.rv) toast('확인 표시를 했습니다.'); });
@@ -558,9 +560,10 @@ function ensureRv(){
   rvMarker = new kakao.maps.Marker({position: new kakao.maps.LatLng(34.57, 126.6), image: IMG.sel});
   const lEl = document.createElement('div'); lEl.className = 'lbl sel';
   rvLabel = new kakao.maps.CustomOverlay({content: lEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 3.2, xAnchor: 0.5});
-  kakao.maps.event.addListener(rv, 'init', () => { rvReady = true; $('rvMsg').hidden = true; placeRvMarker(); aim(); });
-  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); drawViewSoon(); if (aimNext) aim(); });
-  kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; drawViewSoon(); });
+  kakao.maps.event.addListener(rv, 'init', () => { rvReady = true; $('rvMsg').hidden = true; placeRvMarker(); aim(); kmSoon(); });
+  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); drawViewSoon(); if (aimNext) aim(); kmSoon(); });
+  kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; drawViewSoon(); kmSoon(); });
+  kakao.maps.event.addListener(rv, 'panoid_changed', kmSoon);
 }
 /* 로드뷰가 보는 방향을 지도에 파란 부채꼴(시야)로 그림.
    “지도 따라가기”를 켜면 로드뷰가 움직이거나 돌 때 지도도 같이 움직임: 카메라를 지도 가운데보다 조금 뒤에 두고, 보는 쪽이 지도 가운데에 오게 함.
@@ -694,7 +697,7 @@ function aim(){
   if (m < 0.3) { aimNext = false; if (zoomNext) { zoomNext = false; rv.setViewpoint({...rv.getViewpoint(), tilt: 0, zoom: 1}); } return; }
   const zoom = zoomNext ? (m < 5 ? 1 : m < 10 ? 2 : 3) : 0;
   rv.setViewpoint({pan: bearing(o, d), tilt: 0, zoom});
-  if (zoomNext) toast(`전봇대까지 약 ${Math.round(m)}m · 확대 ${zoom}단계. 번호찰이 안 보이면 ▲▼◀▶로 맞추세요.`);
+  if (zoomNext) toast(`전봇대까지 약 ${Math.round(m)}m · 확대 ${zoom}단계. 번호찰이 안 보이면 ▲▼◀▶로 맞추세요. 글자가 흐리면 ✨ 고화질.`);
   aimNext = false; zoomNext = false;
 }
 /* 🔍 번호찰 확대: 핀에서 가장 가까운 로드뷰 사진(20m → 40m → 80m 안)으로 옮긴 뒤 정면·확대 */
@@ -776,7 +779,7 @@ function initRvClick(){
     rv.setViewpoint({pan: t.pan, tilt: Math.max(-85, Math.min(85, t.tilt)), zoom: 3});
     ring.classList.add('on'); ring.style.left = '50%'; ring.style.top = '50%';
     clearTimeout(ringT); ringT = setTimeout(() => ring.classList.remove('on'), 700);
-    if (!told) { told = true; toast('누른 자리를 가운데로 돌려 가장 크게 확대했습니다. 흐리면 “🚶 누르면 이동”으로 더 가까이 간 뒤 다시 누르세요. ↩ 로 되돌립니다.'); }
+    if (!told) { told = true; toast('누른 자리를 가운데로 돌려 가장 크게 확대했습니다. 흐리면 “🚶 누르면 이동”으로 더 가까이 가거나, ✨ 고화질로 카카오맵에서 더 선명하게 보세요. ↩ 로 되돌립니다.'); }
   };
   pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
   pad.addEventListener('wheel', e => { e.preventDefault(); const now = Date.now(); if (now - wheelAt < 160) return; wheelAt = now; nudge('zoom', e.deltaY < 0 ? 1 : -1); }, {passive: false});
@@ -807,11 +810,34 @@ function showSel(){
   $('okBtn').textContent = p.rv ? '✓ 확인함 (누르면 해제)' : '✓ 전봇대 확인함';
   $('okBtn').classList.toggle('primary', !p.rv); $('okBtn').classList.toggle('ok', p.rv);
   $('resetBtn').disabled = p.src !== 'moved';
-  const km = $('kmLink');
-  if (p.lat !== null) { km.href = `https://map.kakao.com/link/roadview/${p.lat.toFixed(7)},${p.lng.toFixed(7)}`; km.removeAttribute('aria-disabled'); km.style.opacity = ''; }
-  else { km.removeAttribute('href'); km.setAttribute('aria-disabled', 'true'); km.style.opacity = '.45'; }
+  setKm();
   $('prevBtn').disabled = cur <= 0; $('nextBtn').disabled = cur >= P.length - 1;
 }
+/* ✨ 고화질: 카카오맵 사이트에서 지금 로드뷰와 같은 사진 · 같은 방향을 가장 크게 열어 줌.
+   카카오 지도 API 로드뷰는 정육면체 6면 사진(면마다 1200픽셀)만 써서, 끝까지 확대해도 글자가 덜 선명함.
+   카카오맵 사이트는 크게 확대하면 같은 사진의 고화질본(가로 8192픽셀)으로 바꿔 보여 줘 약 1.7배 선명함 (2026-12-14 직접 확인).
+   둘 다 가장 크게 확대하면 세로 30°까지 — 더 크게 보이는 것이 아니라 더 선명한 것.
+   주소는 카카오맵 “공유” 주소와 같은 형식: zoom 0~6은 API 확대 -3~3과 같은 화각이고 6이 가장 크게. 휴대폰에서는 카카오맵이 앱으로 넘겨 줌(같은 사진 · 방향).
+   로드뷰가 아직 열리지 않았으면 예전처럼 전봇대 자리 로드뷰 주소 */
+function kmHref(){
+  const p = P[cur];
+  if (MODE === 'rv' && rv && rvReady && rv.getPanoId) {
+    const id = rv.getPanoId(), v = rv.getViewpoint() || {};
+    if (id) {
+      const q = new URLSearchParams({map_type: 'TYPE_MAP', map_attribute: 'ROADVIEW', panoid: String(id), pan: ((((+v.pan || 0) % 360) + 360) % 360).toFixed(1), tilt: (+v.tilt || 0).toFixed(1), zoom: '6'});
+      try { const c = rv.getPosition().toCoords(), x = Math.round(c.getX()), y = Math.round(c.getY()); if (isFinite(x) && isFinite(y)) { q.set('urlLevel', '3'); q.set('urlX', String(x)); q.set('urlY', String(y)); } } catch(_){}
+      return 'https://map.kakao.com/?' + q.toString();
+    }
+  }
+  return p && p.lat !== null ? `https://map.kakao.com/link/roadview/${p.lat.toFixed(7)},${p.lng.toFixed(7)}` : null;
+}
+function setKm(){
+  const km = $('kmLink'), h = kmHref();
+  if (h) { km.href = h; km.removeAttribute('aria-disabled'); km.style.opacity = ''; }
+  else { km.removeAttribute('href'); km.setAttribute('aria-disabled', 'true'); km.style.opacity = '.45'; }
+}
+let kmT = 0;
+const kmSoon = () => { clearTimeout(kmT); kmT = setTimeout(setKm, 150); };
 function select(i, pan, zoom){
   if (!P.length) return;
   const prev = P[cur];
