@@ -97,7 +97,7 @@ body.all .rvtools{display:none}
 <body class="rv">
 <header>
   <h1 id="ttl">전주번호찰 지도</h1>
-  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 16</span>
+  <span class="sub" id="pageVer" title="이 페이지 파일의 버전">페이지 17</span>
   <span class="cnt" id="cnt">확인 0 / 0</span>
   <button class="btn" type="button" id="modeBtn">🗺 전체 지도</button>
   <button class="btn primary" type="button" id="sendBtn">📤 앱으로 보내기</button>
@@ -106,7 +106,7 @@ body.all .rvtools{display:none}
   <div id="rvWrap"><div id="rv" aria-label="로드뷰"></div><div id="rvClick" hidden aria-label="로드뷰에서 누른 자리를 확대"></div><div id="rvRing" aria-hidden="true"></div><div class="msg" id="rvMsg">로드뷰 준비 중…</div>
     <div class="rvtools" role="group" aria-label="로드뷰 보기 조정">
       <button type="button" id="zoomBtn" class="big" title="전봇대에 가장 가까운 사진으로 가서 정면으로 돌리고 확대">🔍 번호찰 확대</button>
-      <button type="button" id="rvClickBtn" class="w3" aria-pressed="true" title="켜면: 로드뷰에서 전봇대를 누르면 그 자리를 가운데로 돌려 크게 확대. 끄면: 누르면 길을 따라 이동">🖱 누르면 확대</button><button type="button" id="rvBackBtn" aria-label="확대하기 전 보기로 되돌리기" title="확대하기 전 보기로 되돌리기">↩</button>
+      <button type="button" id="rvClickBtn" class="w3" aria-pressed="true" title="켜면: 로드뷰에서 전봇대를 누르면 그 자리를 가운데로 돌려 가장 크게 확대하고, 더 가까운 사진이 있으면 전봇대 앞으로 옮겨 감. 끄면: 누르면 길을 따라 이동">🖱 누르면 확대</button><button type="button" id="rvBackBtn" aria-label="확대하기 전 보기로 되돌리기" title="확대하기 전 보기로 되돌리기">↩</button>
       <button type="button" data-v="zoom,1" aria-label="더 확대">＋</button><button type="button" data-v="zoom,-1" aria-label="덜 확대">－</button>
       <button type="button" data-v="tilt,-5" aria-label="위로 보기">▲</button><button type="button" data-v="tilt,5" aria-label="아래로 보기">▼</button>
       <button type="button" data-v="pan,-8" aria-label="왼쪽으로 돌리기">◀</button><button type="button" data-v="pan,8" aria-label="오른쪽으로 돌리기">▶</button>
@@ -561,7 +561,7 @@ function ensureRv(){
   const lEl = document.createElement('div'); lEl.className = 'lbl sel';
   rvLabel = new kakao.maps.CustomOverlay({content: lEl, position: new kakao.maps.LatLng(34.57, 126.6), yAnchor: 3.2, xAnchor: 0.5});
   kakao.maps.event.addListener(rv, 'init', () => { rvReady = true; $('rvMsg').hidden = true; placeRvMarker(); aim(); kmSoon(); });
-  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); drawViewSoon(); if (aimNext) aim(); kmSoon(); });
+  kakao.maps.event.addListener(rv, 'position_changed', () => { const pos = rv.getPosition(); walker.setPosition(pos); walker.setMap(map); drawViewSoon(); if (rvAfter) { const f = rvAfter; rvAfter = null; clearTimeout(rvAfterT); aimNext = false; f(); } else if (aimNext) aim(); kmSoon(); });
   kakao.maps.event.addListener(rv, 'viewpoint_changed', () => { const v = rv.getViewpoint(); walkerArrow.style.transform = `rotate(${v.pan}deg)`; drawViewSoon(); kmSoon(); });
   kakao.maps.event.addListener(rv, 'panoid_changed', kmSoon);
 }
@@ -740,24 +740,78 @@ function rvPointToView(dx, dy, h, v){
   const Y = -dy * Math.cos(p) + F * Math.sin(p), Z = dy * Math.sin(p) + F * Math.cos(p);
   return {pan: (((v.pan || 0) + Math.atan2(dx, Z) / k) % 360 + 360) % 360, tilt: -Math.atan2(Y, Math.hypot(dx, Z)) / k};
 }
+/* 누른 전봇대 앞으로 가기: 누른 전봇대가 서 있는 자리를 어림해, 거기서 가장 가까운 로드뷰 사진으로 옮긴 뒤 다시 번호찰 쪽을 가장 크게 봄.
+   자리 어림 ① 고른 전봇대의 핀이 누른 방향과 맞으면 핀까지의 거리 ② 아니면 자리를 옮겨 같은 전봇대를 두 번 눌렀을 때 두 방향이 만나는 곳.
+   로드뷰 사진은 차가 지나간 길 위에만 있어 그보다 더 가까이는 못 감. 사진 속 전봇대까지의 거리는 사진만으로는 알 수 없어 ①② 가 다 안 되면 확대만 함 */
+const angDiff = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+const destPt = (o, brg, d) => { const k = Math.PI / 180; return {lat: o.lat + d * Math.cos(brg * k) / 6371000 / k, lng: o.lng + d * Math.sin(brg * k) / (6371000 * Math.cos(o.lat * k)) / k}; };
+/* 두 자리(a, b)에서 본 방향이 만나는 곳까지, 지금 자리(b)에서의 거리(m). 거의 나란하거나 뒤쪽·너무 멀면 null */
+function rayCross(a, b){
+  const k = Math.PI / 180, R = 6371000, x = (b.o.lng - a.o.lng) * k * Math.cos(a.o.lat * k) * R, y = (b.o.lat - a.o.lat) * k * R;
+  const ux = Math.sin(a.brg * k), uy = Math.cos(a.brg * k), vx = Math.sin(b.brg * k), vy = Math.cos(b.brg * k), det = ux * vy - uy * vx;
+  if (Math.abs(det) < 0.052) return null;   /* 두 방향이 3°도 안 벌어지면 만나는 곳을 믿을 수 없음 */
+  const t1 = (x * vy - y * vx) / det, t2 = (x * uy - y * ux) / det;
+  return t1 >= 2 && t1 <= 150 && t2 >= 2 && t2 <= 150 ? t2 : null;
+}
+let lastRay = null, rvAfter = null, rvAfterT = 0;
+/* 다른 로드뷰 사진으로 옮기고, 자리가 잡히면 then 실행 (그때는 전봇대 쪽 자동 돌리기를 하지 않음) */
+function rvGo(id, pos, then){
+  rvAfter = then; clearTimeout(rvAfterT); rvAfterT = setTimeout(() => { rvAfter = null; }, 8000);
+  rv.setPanoId(id, pos);
+}
+function rvApproach(view, done){
+  const c = rv.getPosition(); if (!c || !isFinite(c.getLat()) || !isFinite(c.getLng())) return done({how: 'none'});
+  const k = Math.PI / 180, o = {lat: c.getLat(), lng: c.getLng()}, p = P[cur], at = cur, ray = {o, brg: view.pan, i: cur, t: Date.now()};
+  let d = null;
+  if (p && p.lat !== null) {
+    const dp = distM(o, p), da = angDiff(view.pan, bearing(o, p));
+    if (dp <= 150 && (da <= 10 || (da <= 30 && dp * Math.sin(da * k) <= 2.5))) d = Math.max(1, dp * Math.cos(da * k));
+  }
+  /* 핀과 맞았던 누름은 핀의 전봇대를 누른 것이라, 핀과 안 맞는 다른 전봇대의 방향과 섞어 쓰지 않음 */
+  ray.pin = d !== null;
+  if (d === null && lastRay && !lastRay.pin && lastRay.i === cur && ray.t - lastRay.t < 600000 && distM(lastRay.o, o) >= 3) d = rayCross(lastRay, ray);
+  lastRay = ray;
+  if (d === null) return done({how: 'none'});
+  if (d < 6) return done({how: 'close', d});
+  /* drop: 누른 곳이 카메라보다 몇 m 아래인지. 카메라는 땅에서 2.5m쯤이라 그보다 아래일 수는 없음 (거리 어림이 틀려도 옮긴 뒤 엉뚱하게 땅을 보지 않게 막음) */
+  const tp = destPt(o, view.pan, d), drop = Math.max(-12, Math.min(2.5, Math.tan(view.tilt * k) * d)), pos = new kakao.maps.LatLng(tp.lat, tp.lng);
+  const from = rv.getPanoId ? rv.getPanoId() : null, fromVp = {pan: view.pan, tilt: view.tilt, zoom: 3};
+  /* 지금 자리보다 2m 넘게 가까운 사진만 찾음: 없으면 여기가 가장 가까운 것 */
+  rvc.getNearestPanoId(pos, Math.min(80, Math.max(3, Math.floor(d - 2))), id => {
+    if (cur !== at || !rvReady) return;
+    if (id === null || id === undefined || id === from) return done({how: 'near', d});
+    rvGo(id, pos, () => {
+      const c2 = rv.getPosition(), o2 = c2 ? {lat: c2.getLat(), lng: c2.getLng()} : null, d2 = o2 && isFinite(o2.lat) && isFinite(o2.lng) ? distM(o2, tp) : NaN;
+      /* 옮겨 보니 더 가깝지 않으면(찾아 준 사진이 엉뚱하면) 원래 사진으로 */
+      if (!(d2 < d - 1)) { if (from !== null && from !== undefined) rvGo(from, c, () => rv.setViewpoint(fromVp)); return done({how: 'near', d}); }
+      if (d2 < 0.5) rv.setViewpoint({...rv.getViewpoint(), zoom: 3});
+      else rv.setViewpoint({pan: bearing(o2, tp), tilt: Math.max(-60, Math.min(60, Math.atan2(drop, d2) / k)), zoom: 3});
+      done({how: 'moved', d, d2});
+    });
+  });
+}
 function initRvClick(){
   const pad = $('rvClick'), ring = $('rvRing'), k = 180 / Math.PI;
   let st = null, ringT = 0, wheelAt = 0, told = false;
   const setOn = (on, say) => {
     rvClickOn = on; ls.set('jjrv.rvClick', on ? '1' : '0'); pad.hidden = !on;
     const b = $('rvClickBtn'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '🖱 누르면 확대' : '🚶 누르면 이동';
-    if (say) toast(on ? '로드뷰에서 전봇대를 누르면 그 자리를 가운데로 돌려 크게 확대합니다. 끌면 방향이 돌아갑니다.' : '로드뷰를 누르면 길을 따라 이동합니다. 전봇대 가까이 간 뒤 다시 “누르면 확대”를 켜세요.');
+    if (say) toast(on ? '로드뷰에서 전봇대를 누르면 그 자리를 가장 크게 확대하고, 더 가까운 사진이 있으면 전봇대 앞으로 옮겨 갑니다. 끌면 방향이 돌아갑니다.' : '로드뷰를 누르면 길을 따라 이동합니다. 전봇대 가까이 간 뒤 다시 “누르면 확대”를 켜세요.');
   };
   setOn(ls.get('jjrv.rvClick') !== '0', false);
   $('rvClickBtn').addEventListener('click', () => setOn(!rvClickOn, true));
   $('rvBackBtn').addEventListener('click', () => {
     if (!rv || !rvReady) return;
-    if (rvBackVp) { rv.setViewpoint(rvBackVp); rvBackVp = null; } else rv.setViewpoint({...rv.getViewpoint(), zoom: 0});
+    if (rvBackVp) {
+      const b = rvBackVp, vp = {pan: b.pan, tilt: b.tilt, zoom: b.zoom}; rvBackVp = null;
+      /* 앞으로 옮겨 갔었으면 원래 사진으로 돌아감 */
+      if (b.pano !== null && b.pano !== undefined && b.pos && rv.getPanoId && rv.getPanoId() !== b.pano) rvGo(b.pano, b.pos, () => rv.setViewpoint(vp)); else rv.setViewpoint(vp);
+    } else rv.setViewpoint({...rv.getViewpoint(), zoom: 0});
   });
   pad.addEventListener('pointerdown', e => {
     if (!rv || !rvReady || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const v = rv.getViewpoint();
-    st = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, v: {pan: v.pan || 0, tilt: v.tilt || 0, zoom: Math.round(v.zoom || 0)}};
+    st = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, v: {pan: v.pan || 0, tilt: v.tilt || 0, zoom: Math.round(v.zoom || 0), pano: rv.getPanoId ? rv.getPanoId() : null, pos: rv.getPosition()}};
     try { pad.setPointerCapture(e.pointerId); } catch(_){}
   });
   pad.addEventListener('pointermove', e => {
@@ -776,10 +830,16 @@ function initRvClick(){
     const r = pad.getBoundingClientRect();
     const t = rvPointToView(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), r.height, s.v);
     if (s.v.zoom < 3 || !rvBackVp) rvBackVp = s.v;
-    rv.setViewpoint({pan: t.pan, tilt: Math.max(-85, Math.min(85, t.tilt)), zoom: 3});
+    const tilt = Math.max(-85, Math.min(85, t.tilt));
+    rv.setViewpoint({pan: t.pan, tilt, zoom: 3});
     ring.classList.add('on'); ring.style.left = '50%'; ring.style.top = '50%';
     clearTimeout(ringT); ringT = setTimeout(() => ring.classList.remove('on'), 700);
-    if (!told) { told = true; toast('누른 자리를 가운데로 돌려 가장 크게 확대했습니다. 흐리면 “🚶 누르면 이동”으로 더 가까이 가거나, ✨ 고화질로 카카오맵에서 더 선명하게 보세요. ↩ 로 되돌립니다.'); }
+    rvApproach({pan: t.pan, tilt}, r => {
+      if (r.how === 'moved') toast(`전봇대 앞 사진으로 옮겨 가장 크게 확대했습니다 (약 ${Math.round(r.d)}m → ${Math.round(r.d2)}m). 흐리면 ✨ 고화질, ↩ 로 되돌립니다.`);
+      else if (r.how === 'close') toast(`가장 크게 확대했습니다. 전봇대까지 약 ${Math.round(r.d)}m로 이미 가까이 있습니다. 흐리면 ✨ 고화질.`);
+      else if (r.how === 'near') toast(`가장 크게 확대했습니다. 전봇대까지 약 ${Math.round(r.d)}m: 로드뷰 사진 가운데 여기가 가장 가깝습니다. 흐리면 ✨ 고화질.`);
+      else if (!told) { told = true; toast('누른 자리를 가장 크게 확대했습니다. 핀이 누른 전봇대와 다른 곳에 있어 앞으로 가지는 못했습니다. “🚶 누르면 이동”으로 한 칸 옮긴 뒤 같은 전봇대를 다시 누르면, 두 방향이 만나는 자리를 찾아 그 앞으로 갑니다.'); }
+    });
   };
   pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
   pad.addEventListener('wheel', e => { e.preventDefault(); const now = Date.now(); if (now - wheelAt < 160) return; wheelAt = now; nudge('zoom', e.deltaY < 0 ? 1 : -1); }, {passive: false});
@@ -843,6 +903,8 @@ function select(i, pan, zoom){
   const prev = P[cur];
   cur = Math.max(0, Math.min(P.length - 1, i)); pick.value = String(cur);
   const p = P[cur];
+  /* 다른 전봇대로 넘어가면: 앞으로 가기 · 되돌리기에 쓰던 앞 전봇대의 기억을 지움 */
+  rvAfter = null; if (prev !== p) { lastRay = null; rvBackVp = null; }
   if (prev && prev !== p && map) drawMarker(prev);
   showSel();
   if (!map) return;
